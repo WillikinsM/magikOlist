@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  magikolist:
+    build:
+      context: .
+      dockerfile: Containerfile
+    container_name: magikolist
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data:Z,U
+    environment:
+      - ENVIRONMENT=production
+      - HOST=0.0.0.0
+      - PORT=8080
+      - SECRET_KEY=${SECRET_KEY:-magikolist-secure-key-replace-with-your-random-32char-secret}
+      - DEFAULT_CAR_BLOCK_SIZE=150
+      - DEFAULT_ROTATION_SIZE=150
+      - DEFAULT_GEMINI_API_KEY=${DEFAULT_GEMINI_API_KEY:-}
+      - YTMUSIC_CLIENT_ID=${YTMUSIC_CLIENT_ID:-}
+      - YTMUSIC_CLIENT_SECRET=${YTMUSIC_CLIENT_SECRET:-}
+      - ENABLE_SCHEDULER=true
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

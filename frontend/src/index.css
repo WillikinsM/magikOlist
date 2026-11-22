@@ -1,0 +1,169 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --ease-cockpit: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-cockpit-exit: cubic-bezier(0.4, 0, 1, 1);
+  }
+  html {
+    scroll-behavior: smooth;
+    color-scheme: dark;
+  }
+  body {
+    background-color: #070709;
+    color: #edece8;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Tactile microswitch button response (The Tactile Depress Rule: flush at rest, depress on press) */
+.tactile-btn {
+  transition:
+    background-color 110ms var(--ease-cockpit),
+    border-color 110ms var(--ease-cockpit),
+    color 110ms var(--ease-cockpit),
+    opacity 110ms var(--ease-cockpit),
+    transform 90ms var(--ease-cockpit);
+}
+.tactile-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Sliding segmented console selector thumb */
+.cockpit-tab-thumb {
+  transition: transform 200ms var(--ease-cockpit), background-color 150ms var(--ease-cockpit);
+}
+
+/* Cockpit modal & fullscreen ignition animations (exit faster than entrance) */
+@keyframes cockpitBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes cockpitBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes cockpitModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes cockpitModalOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+@keyframes cockpitCarViewIn {
+  from {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes cockpitStatusIn {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes cockpitFadeOnlyIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes cockpitFadeOnlyOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.cockpit-backdrop-in {
+  animation: cockpitBackdropIn 220ms var(--ease-cockpit) forwards;
+}
+.cockpit-backdrop-out {
+  animation: cockpitBackdropOut 140ms var(--ease-cockpit-exit) forwards;
+}
+.cockpit-modal-in {
+  animation: cockpitModalIn 260ms var(--ease-cockpit) forwards;
+}
+.cockpit-modal-out {
+  animation: cockpitModalOut 150ms var(--ease-cockpit-exit) forwards;
+}
+.cockpit-car-in {
+  animation: cockpitCarViewIn 260ms var(--ease-cockpit) forwards;
+}
+.cockpit-status-in {
+  animation: cockpitStatusIn 150ms var(--ease-cockpit) forwards;
+}
+
+/* Intentional Reduced-Motion path: removes spatial displacement while preserving opacity & color state feedback */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .tactile-btn {
+    transition:
+      background-color 120ms linear,
+      border-color 120ms linear,
+      color 120ms linear,
+      opacity 120ms linear;
+  }
+  .tactile-btn:active:not(:disabled) {
+    transform: none;
+  }
+  .cockpit-tab-thumb {
+    display: none;
+  }
+  .cockpit-tab-btn {
+    transition: background-color 140ms linear, color 140ms linear !important;
+  }
+  .cockpit-tab-btn[aria-selected="true"] {
+    background-color: #21212b;
+  }
+  .cockpit-backdrop-in,
+  .cockpit-modal-in,
+  .cockpit-car-in,
+  .cockpit-status-in {
+    animation: cockpitFadeOnlyIn 140ms linear forwards !important;
+    transform: none !important;
+  }
+  .cockpit-backdrop-out,
+  .cockpit-modal-out {
+    animation: cockpitFadeOnlyOut 110ms linear forwards !important;
+    transform: none !important;
+  }
+}
+
+/* Custom In-Dash scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: #070709;
+}
+::-webkit-scrollbar-thumb {
+  background: #23232e;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3e3e4f;
+}

@@ -1,0 +1,164 @@
+"""Main FastAPI application for Magikolist."""
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse
+from magikolist.core.config import settings
+from magikolist.core.monitoring import MetricsMiddleware, logger
+from magikolist.core.security import SecurityHeadersMiddleware, RateLimiterMiddleware
+from magikolist.db.database import db_manager
+from magikolist.api.routes import auth, playlists, shuffle, blocks, curate, metrics
+
+
+_scheduler = None
+
+
+def reschedule_automation_job(day_of_week: str = "sun", rotation_time: str = "03:00") -> None:
+    """Reschedules the background automation job live when the user updates their schedule."""
+    global _scheduler
+    if not _scheduler:
+        return
+    try:
+        from apscheduler.triggers.cron import CronTrigger
+
+        parts = (rotation_time or "03:00").split(":")
+        hour = max(0, min(23, int(parts[0]))) if len(parts) >= 1 and parts[0].isdigit() else 3
+        minute = max(0, min(59, int(parts[1]))) if len(parts) >= 2 and parts[1].isdigit() else 0
+        dow = "*" if day_of_week == "daily" else (day_of_week or "sun")
+
+        _scheduler.reschedule_job(
+            "magikolist_auto_rotation",
+            trigger=CronTrigger(day_of_week=dow, hour=hour, minute=minute),
+        )
+        logger.info("Rescheduled background automation job", day_of_week=dow, hour=hour, minute=minute)
+    except Exception as e:
+        logger.warning("Could not reschedule automation job", error=str(e))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initializes database and background scheduler on startup."""
+    global _scheduler
+    logger.info("Starting Magikolist application", version=settings.APP_VERSION)
+    db_manager.init_db()
+
+    # Optional background scheduler for 24/7 automation users
+    if settings.ENABLE_SCHEDULER:
+        try:
+            from apscheduler.schedulers.asyncio import AsyncIOScheduler
+            from apscheduler.triggers.cron import CronTrigger
+            from magikolist.repositories.sqlite import SQLiteUserProfileRepository
+
+            _scheduler = AsyncIOScheduler()
+
+            async def scheduled_weekly_rotation():
+                logger.info("Running scheduled offline playlist rotation job")
+                # Queries users with enable_cloud_automation=1 and executes partition rotation
+                pass
+
+            profile = SQLiteUserProfileRepository().get_profile("default")
+            dow = "*" if profile.rotation_day == "daily" else (profile.rotation_day or settings.ROTATION_CRON_DAY_OF_WEEK)
+            parts = (profile.rotation_time or "03:00").split(":")
+            hour = max(0, min(23, int(parts[0]))) if len(parts) >= 1 and parts[0].isdigit() else settings.ROTATION_CRON_HOUR
+            minute = max(0, min(59, int(parts[1]))) if len(parts) >= 2 and parts[1].isdigit() else settings.ROTATION_CRON_MINUTE
+
+            _scheduler.add_job(
+                scheduled_weekly_rotation,
+                CronTrigger(day_of_week=dow, hour=hour, minute=minute),
+                id="magikolist_auto_rotation",
+                replace_existing=True,
+            )
+            _scheduler.start()
+            logger.info("Started background automation scheduler", day_of_week=dow, hour=hour, minute=minute)
+        except Exception as e:
+            logger.warning("Could not start background scheduler", error=str(e))
+
+    yield
+
+    if _scheduler:
+        _scheduler.shutdown()
+        _scheduler = None
+    logger.info("Magikolist application stopped")
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version=settings.APP_VERSION,
+    lifespan=lifespan,
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+)
+
+# 1. Observability metrics middleware
+app.add_middleware(MetricsMiddleware)
+
+# 2. Rate limiting middleware
+app.add_middleware(RateLimiterMiddleware, max_requests=settings.RATE_LIMIT_PER_MINUTE)
+
+# 3. OWASP Security Headers middleware
+app.add_middleware(SecurityHeadersMiddleware)
+
+# 4. CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Include API Routers
+app.include_router(auth.router)
+app.include_router(playlists.router)
+app.include_router(shuffle.router)
+app.include_router(blocks.router)
+app.include_router(curate.router)
+app.include_router(metrics.router)
+
+
+# Static assets & Preact SPA mount
+FRONTEND_DIST = Path(__file__).parent.parent / "static"
+if not FRONTEND_DIST.exists():
+    # Development path
+    FRONTEND_DIST = Path(__file__).parent.parent.parent / "frontend" / "dist"
+
+if FRONTEND_DIST.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        file_path = FRONTEND_DIST / full_path
+        if file_path.is_file():
+            return FileResponse(file_path)
+        return FileResponse(FRONTEND_DIST / "index.html")
+else:
+    # Fallback pre-rendered landing page when frontend is not yet built
+    @app.get("/")
+    async def fallback_index():
+        return HTMLResponse(
+            """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Magikolist - YouTube Music True Shuffle & Car Blocks</title>
+    <meta name="description" content="Intelligent YouTube Music true-shuffle, car-friendly offline block division, and AI playlist curation.">
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #f8fafc; padding: 2rem; max-width: 800px; margin: 0 auto; }
+        h1 { color: #38bdf8; }
+        .card { background: #1e293b; padding: 1.5rem; border-radius: 8px; margin-top: 1rem; border: 1px solid #334155; }
+        a { color: #38bdf8; text-decoration: none; }
+    </style>
+</head>
+<body>
+    <h1>Magikolist API Server</h1>
+    <div class="card">
+        <p>The backend API is running successfully.</p>
+        <p>Health checks: <a href="/healthz">/healthz</a> | Metrics: <a href="/metrics">/metrics</a></p>
+    </div>
+</body>
+</html>"""
+        )

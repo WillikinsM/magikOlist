@@ -1,0 +1,53 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Runtime data & SQLite databases
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend / Node
+node_modules/
+frontend/node_modules/
+frontend/dist/
+magikolist/static/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Agent / tooling scratch & local design docs
+.agent/
+.impeccable/
+DESIGN.md
+PRODUCT.md
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log
