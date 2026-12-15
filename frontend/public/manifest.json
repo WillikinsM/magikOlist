@@ -1,7 +1,7 @@
 {
-  "name": "Magikolist",
-  "short_name": "Magikolist",
-  "description": "YouTube Music True Shuffle, Car Playlists & Zero-Knowledge Manager",
+  "name": "magikOlist",
+  "short_name": "magikOlist",
+  "description": "YouTube Music True Shuffle, Offline Chunks for Simple Devices & Zero-Knowledge Manager",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#070709",

@@ -55,9 +55,63 @@ async def lifespan(app: FastAPI):
             _scheduler = AsyncIOScheduler()
 
             async def scheduled_weekly_rotation():
+                import json
+                from magikolist.core.security import vault
+                from magikolist.repositories.sqlite import (
+                    SQLitePlaylistRepository,
+                    SQLiteTrackRepository,
+                    SQLiteUserProfileRepository,
+                )
+                from magikolist.services.partitioner import CarPartitionerService
+                from magikolist.yt.adapter import YouTubeMusicAdapter
+
                 logger.info("Running scheduled offline playlist rotation job")
-                # Queries users with enable_cloud_automation=1 and executes partition rotation
-                pass
+                profile_repo = SQLiteUserProfileRepository()
+                profile = profile_repo.get_profile("default")
+                if not profile.enable_cloud_automation:
+                    logger.info("Scheduled rotation skipped: 24/7 automation is disabled")
+                    return
+
+                enc_oauth, _ = profile_repo.get_encrypted_tokens("default")
+                if not enc_oauth:
+                    logger.warning("Scheduled rotation skipped: no encrypted OAuth token found")
+                    return
+
+                try:
+                    oauth_token = json.loads(vault.decrypt(enc_oauth, user_salt="default"))
+                    playlist_repo = SQLitePlaylistRepository()
+                    track_repo = SQLiteTrackRepository()
+
+                    target_id = profile.target_playlist_id
+                    if not target_id:
+                        saved_playlists = playlist_repo.list_playlists()
+                        if saved_playlists:
+                            target_id = saved_playlists[0].playlist_id
+
+                    if not target_id:
+                        logger.warning("Scheduled rotation skipped: no target playlist configured")
+                        return
+
+                    playlist_detail = YouTubeMusicAdapter.fetch_playlist(target_id, oauth_credentials=oauth_token)
+                    playlist_repo.save_playlist(playlist_detail)
+                    track_repo.save_tracks(playlist_detail.playlist_id, playlist_detail.tracks)
+
+                    partitioner = CarPartitionerService(track_repo)
+                    rotation = partitioner.refresh_rolling_rotation(
+                        master_playlist_id=playlist_detail.playlist_id,
+                        rotation_size=profile.preferred_block_size or 150,
+                        oauth_token=oauth_token,
+                        playlist_name=playlist_detail.title,
+                        persist_history=True,
+                    )
+                    logger.info(
+                        "Scheduled offline rotation completed",
+                        target_playlist_id=target_id,
+                        created_playlist_id=rotation.playlist_id,
+                        track_count=rotation.total_tracks,
+                    )
+                except Exception as exc:
+                    logger.error("Scheduled offline rotation failed", error=str(exc))
 
             profile = SQLiteUserProfileRepository().get_profile("default")
             dow = "*" if profile.rotation_day == "daily" else (profile.rotation_day or settings.ROTATION_CRON_DAY_OF_WEEK)
@@ -132,7 +186,8 @@ if FRONTEND_DIST.exists():
     async def serve_spa(full_path: str):
         file_path = FRONTEND_DIST / full_path
         if file_path.is_file():
-            return FileResponse(file_path)
+            headers = {"Cache-Control": "no-cache"} if full_path == "sw.js" else None
+            return FileResponse(file_path, headers=headers)
         return FileResponse(FRONTEND_DIST / "index.html")
 else:
     # Fallback pre-rendered landing page when frontend is not yet built

@@ -8,8 +8,13 @@ const VIBE_IDEAS = [
   'High energy road trip',
 ];
 
-export function LibraryExplorer({ playlist }) {
+export function LibraryExplorer({ playlist, isConnected }) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedContributor, setSelectedContributor] = useState('');
+  const [extractTitle, setExtractTitle] = useState('');
+  const [isExtractingContributor, setIsExtractingContributor] = useState(false);
+  const [extractResult, setExtractResult] = useState(null);
+  const [extractError, setExtractError] = useState(null);
   const [vibePrompt, setVibePrompt] = useState('');
   const [targetCount, setTargetCount] = useState(50);
   const [isCurating, setIsCurating] = useState(false);
@@ -23,6 +28,19 @@ export function LibraryExplorer({ playlist }) {
 
   const tracks = playlist?.tracks || [];
 
+  // Contributors breakdown (for collaborative / multi-owner playlists)
+  const contributors = useMemo(() => {
+    const counts = new Map();
+    for (const t of tracks) {
+      if (t.added_by) {
+        counts.set(t.added_by, (counts.get(t.added_by) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [tracks]);
+
   // Statistics
   const stats = useMemo(() => {
     if (!tracks.length) return { totalHours: 0, uniqueArtists: 0 };
@@ -33,17 +51,51 @@ export function LibraryExplorer({ playlist }) {
     return { totalHours: hours, uniqueArtists: artists.size };
   }, [tracks]);
 
-  // Real-time search filter
+  // Real-time search & contributor filter
   const filteredTracks = useMemo(() => {
-    if (!searchQuery.trim()) return tracks;
+    let list = tracks;
+    if (selectedContributor) {
+      list = list.filter((t) => t.added_by === selectedContributor);
+    }
+    if (!searchQuery.trim()) return list;
     const q = searchQuery.toLowerCase();
-    return tracks.filter(
+    return list.filter(
       (t) =>
         t.title.toLowerCase().includes(q) ||
         t.artists?.some((a) => a.toLowerCase().includes(q)) ||
-        (t.album && t.album.toLowerCase().includes(q))
+        (t.album && t.album.toLowerCase().includes(q)) ||
+        (t.added_by && t.added_by.toLowerCase().includes(q))
     );
-  }, [tracks, searchQuery]);
+  }, [tracks, searchQuery, selectedContributor]);
+
+  const selectedContributorObj = useMemo(
+    () => contributors.find((c) => c.name === selectedContributor) || null,
+    [contributors, selectedContributor]
+  );
+
+  const handleExtractContributor = async (e) => {
+    e?.preventDefault();
+    if (!selectedContributor || !playlist?.playlist_id || !isConnected) return;
+    setIsExtractingContributor(true);
+    setExtractError(null);
+    setExtractResult(null);
+    try {
+      const defaultName = `${playlist.title} · ${selectedContributor}`;
+      const res = await api.extractByContributor(
+        playlist.playlist_id,
+        selectedContributor,
+        tracks,
+        extractTitle.trim() || defaultName,
+        'PRIVATE'
+      );
+      setExtractResult(res);
+      setExtractTitle('');
+    } catch (err) {
+      setExtractError(err.message || 'Could not extract contributor playlist.');
+    } finally {
+      setIsExtractingContributor(false);
+    }
+  };
 
   const handleCurate = async (e) => {
     e?.preventDefault();
@@ -90,13 +142,13 @@ export function LibraryExplorer({ playlist }) {
         </span>
       </div>
 
-      {/* Live Search Bar */}
-      <div class="px-5 sm:px-6 pb-4">
+      {/* Live Search Bar + Collaborative Contributor Filter/Extractor */}
+      <div class="px-5 sm:px-6 pb-4 space-y-3">
         <div class="relative">
           <input
             type="text"
-            aria-label="Filter tracks by title, artist, or album"
-            placeholder="Filter by song title, artist, or album..."
+            aria-label="Filter tracks by title, artist, album, or contributor"
+            placeholder="Filter by song title, artist, or contributor..."
             value={searchQuery}
             onInput={(e) => setSearchQuery(e.target.value)}
             class="w-full px-4 py-2.5 pl-9 pr-16 min-h-[44px] sm:min-h-[38px] text-sm sm:text-xs rounded-xl bg-obsidian-950 border border-obsidian-700 text-ivory-200 placeholder-ivory-500 focus:outline-none focus:border-amber-500"
@@ -119,6 +171,97 @@ export function LibraryExplorer({ playlist }) {
             </button>
           )}
         </div>
+
+        {/* Collaborative Contributors Bar */}
+        {contributors.length > 0 && (
+          <div class="space-y-2.5">
+            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+              <span class="text-ivory-500 mr-1">
+                {contributors.length > 1 ? 'Contributors:' : 'Owner:'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedContributor('');
+                  setExtractResult(null);
+                  setExtractError(null);
+                }}
+                class={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
+                  !selectedContributor
+                    ? 'bg-obsidian-700 border-amber-500/60 text-ivory-100'
+                    : 'bg-obsidian-900 border-obsidian-800 text-ivory-400 hover:text-ivory-200'
+                }`}
+              >
+                All ({tracks.length.toLocaleString()})
+              </button>
+              {contributors.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  onClick={() => {
+                    setSelectedContributor(c.name);
+                    setExtractResult(null);
+                    setExtractError(null);
+                  }}
+                  class={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
+                    selectedContributor === c.name
+                      ? 'bg-amber-950/50 border-amber-500 text-amber-300'
+                      : 'bg-obsidian-900 border-obsidian-800 text-ivory-300 hover:border-obsidian-600'
+                  }`}
+                >
+                  {c.name} ({c.count.toLocaleString()})
+                </button>
+              ))}
+            </div>
+
+            {/* Extract Selected Contributor's Tracks to a New Playlist */}
+            {selectedContributorObj && (
+              <form
+                onSubmit={handleExtractContributor}
+                class="p-3 rounded-xl bg-obsidian-900/80 border border-obsidian-700 space-y-2 cockpit-status-in"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span class="text-ivory-200 font-medium">
+                    Extract <strong class="text-amber-400 font-mono">{selectedContributorObj.count.toLocaleString()}</strong> tracks added by{' '}
+                    <strong>{selectedContributorObj.name}</strong>
+                  </span>
+                  {selectedContributorObj.count > 180 && (
+                    <span class="text-amber-400 font-mono text-xs">
+                      ~{((selectedContributorObj.count * 50) + 50).toLocaleString()} API units
+                    </span>
+                  )}
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    aria-label="New playlist name for extracted contributor tracks"
+                    placeholder={`${playlist.title} · ${selectedContributorObj.name}`}
+                    value={extractTitle}
+                    onInput={(e) => setExtractTitle(e.target.value)}
+                    class="flex-1 min-w-0 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-[34px] text-xs rounded-lg bg-obsidian-950 border border-obsidian-700 text-ivory-200 placeholder-ivory-500 focus:outline-none focus:border-amber-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isExtractingContributor || !isConnected}
+                    title={!isConnected ? 'Connect your YouTube account to create playlists' : undefined}
+                    class="tactile-btn px-4 py-2 sm:py-1.5 min-h-[40px] sm:min-h-[34px] rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-obsidian-950 font-bold text-xs whitespace-nowrap flex-shrink-0"
+                  >
+                    {isExtractingContributor ? 'Extracting...' : 'Create playlist on YT'}
+                  </button>
+                </div>
+
+                {extractResult && (
+                  <p class="text-xs text-phosphor-400 font-medium">
+                    Created "{extractResult.title}" ({extractResult.track_count?.toLocaleString()} tracks) on YouTube!
+                  </p>
+                )}
+                {extractError && (
+                  <p class="text-xs text-rose-300 font-medium">{extractError}</p>
+                )}
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Scrollable Track Explorer List (flat edge-to-edge hairline viewport) */}
@@ -148,6 +291,9 @@ export function LibraryExplorer({ playlist }) {
               <div class="truncate">
                 <span class="font-medium text-ivory-200 truncate mr-2">{t.title}</span>
                 <span class="text-ivory-500 text-xs truncate">{t.artists?.join(', ')}</span>
+                {contributors.length > 1 && t.added_by && (
+                  <span class="text-amber-400/80 text-xs font-mono ml-2">· {t.added_by}</span>
+                )}
               </div>
             </div>
 

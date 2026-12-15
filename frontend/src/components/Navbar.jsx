@@ -21,7 +21,9 @@ export function Navbar({ onToggleCarMode, isConnected, cloudSyncEnabled, onOpenP
           </div>
           <div class="min-w-0">
             <div class="flex items-center space-x-2">
-              <span class="text-base font-bold tracking-tight text-ivory-100 whitespace-nowrap">Magikolist</span>
+              <span class="text-base font-bold tracking-tight text-ivory-100 whitespace-nowrap">
+                magik<span class="text-amber-500">O</span>list
+              </span>
               <span class="hidden sm:inline-block text-xs font-mono px-1.5 py-0.5 rounded bg-obsidian-850 text-ivory-400 border border-obsidian-700 whitespace-nowrap">
                 Hi-Fi
               </span>

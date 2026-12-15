@@ -1,11 +1,12 @@
-# Magikolist
+# magikOlist
 
-> **YouTube Music True-Shuffle, Offline Playlist Chunker for Simple Devices & Zero-Knowledge Playlist Manager.**
+> **YouTube Music True-Shuffle, Offline Playlist Chunker for Simple Devices, Collaborative Contributor Extractor & Zero-Knowledge Playlist Manager.**
 
-Magikolist solves the practical frustrations of managing large YouTube Music playlists:
+magikOlist solves the practical frustrations of managing large YouTube Music playlists:
 
-1. **Unbiased True Shuffle with Live Progress**: Replaces YouTube Music's repetitive recommendation bias with a cryptographically uniform Fisher-Yates shuffle—either **in-place** or as a **separate copy** (with an optional custom name or short `<Original> (Shuffled)` default)—complete with a live track-by-track progress bar and ETA.
-2. **Offline Playlist Chunks for Simple Devices**: Splits large libraries into lightweight chunks (e.g., 150 tracks each) with customizable naming templates (`{n}`, `{start}`, `{end}`, `{name}`) and scheduled rolling rotations so simple devices, older phones, and low-memory players can download YouTube Music offline without freezing or truncating.
+1. **Unbiased True Shuffle with Live Progress & Quota Guard**: Replaces YouTube Music's repetitive recommendation bias with a cryptographically uniform Fisher-Yates shuffle—either **in-place** or as a **separate copy** (with an optional custom name or short `<Original> (Shuffled)` default)—complete with a live track-by-track progress bar, ETA, and YouTube API daily quota estimator.
+2. **Offline Playlist Chunks for Simple Devices**: Splits large libraries into lightweight chunks (e.g., 150 tracks each) with customizable naming templates (`{n}`, `{start}`, `{end}`, `{name}`) and zero-knowledge rolling rotations so simple devices, older phones, and low-memory players can download YouTube Music offline without freezing or truncating.
+3. **Collaborative Contributor Track Extractor**: For multi-owner / collaborative playlists, detects who added each track, lets you filter by contributor, and extracts all tracks from a specific contributor into a brand-new playlist in one click.
 3. **Account & Collaborative Playlist Picker**: Automatically lists playlists created on your connected YouTube account and remembers any pasted collaborative playlist links locally in your browser.
 4. **Driving / Big-Button View**: Dedicated fullscreen OLED cockpit view (`#070709` obsidian + `#FF6B00` night-gauge amber) with oversized touch pads for one-tap shuffling and pushing your next offline playlist chunk.
 5. **AI Vibe Extraction (Optional BYOK)**: Extracts mood-based sub-playlists from your indexed library using your own optional Google Gemini API key.

@@ -160,13 +160,14 @@ export function App() {
             />
           </div>
           <div class="lg:col-span-6">
-            <LibraryExplorer playlist={playlist} />
+            <LibraryExplorer playlist={playlist} isConnected={isConnected} />
           </div>
         </div>
 
         {/* 3. System & Privacy Console */}
         <SettingsPanel
           isConnected={isConnected}
+          activePlaylist={playlist}
           onAuthChanged={() => initApp()}
           onOpenPrivacyModal={() => setIsPrivacyModalOpen(true)}
           onRequestConnect={requestConnect}
@@ -182,7 +183,7 @@ export function App() {
 
       {/* Clean Footer */}
       <footer class="border-t border-obsidian-700/80 py-4 px-6 text-center text-xs text-ivory-500 font-sans">
-        Magikolist • Zero-knowledge local architecture • Audio-grade playlist manager
+        magikOlist • Zero-knowledge local architecture • Audio-grade playlist manager
       </footer>
     </div>
   );

@@ -21,6 +21,8 @@ class Track(BaseModel):
     thumbnail_url: str | None = None
     original_position: int = Field(default=0, description="0-indexed position in playlist")
     feedback_tokens: dict | None = None
+    added_by: str | None = Field(default=None, description="Collaborator display name who added this track")
+    added_by_id: str | None = Field(default=None, description="Collaborator channel ID if available")
 
 
 class PlaylistSummary(BaseModel):
@@ -53,13 +55,14 @@ class PartitionBlock(BaseModel):
 
 
 class RollingCarRotation(BaseModel):
-    """Dynamic car rotation status."""
+    """Dynamic offline rotation status."""
 
     playlist_id: str
-    title: str = "[Car] Active Rotation (150)"
+    title: str = "[Offline] Active Rotation (150)"
     total_tracks: int = 150
     last_rotated: datetime | None = None
     unplayed_remaining: int = 0
+    included_video_ids: list[str] = Field(default_factory=list)
 
 
 class BackupSnapshot(BaseModel):
@@ -88,6 +91,15 @@ class LibraryPlaylistsRequest(BaseModel):
     limit: int = Field(default=50, ge=1, le=200)
 
 
+class ExtractByContributorRequest(BaseModel):
+    playlist_id: str
+    contributor: str = Field(..., min_length=1, max_length=200)
+    tracks: list[Track]
+    new_title: str | None = None
+    privacy: str = "PRIVATE"
+    oauth_token: dict | None = None
+
+
 class ShuffleRequest(BaseModel):
     playlist_id: str
     mode: Literal["in_place", "mirror"] = "in_place"
@@ -112,6 +124,10 @@ class RollingMixRequest(BaseModel):
     playlist_id: str
     rotation_size: int = Field(default=150, ge=25, le=300)
     oauth_token: dict | None = None
+    playlist_title: str | None = None
+    tracks: list[Track] | None = None
+    seen_video_ids: list[str] | None = None
+    persist_to_server: bool = False
 
 
 class AiCurateRequest(BaseModel):

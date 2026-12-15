@@ -14,7 +14,7 @@ const ROTATION_DAYS = [
   { value: 'sat', label: 'Saturday' },
 ];
 
-export function SettingsPanel({ isConnected, onAuthChanged, onOpenPrivacyModal, onRequestConnect }) {
+export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOpenPrivacyModal, onRequestConnect }) {
   const [geminiKey, setGeminiKey] = useState('');
   const [cloudSync, setCloudSync] = useState(false);
   const [rotationDay, setRotationDay] = useState('sun');
@@ -72,6 +72,7 @@ export function SettingsPanel({ isConnected, onAuthChanged, onOpenPrivacyModal, 
         enable_cloud_automation: nextEnabled,
         gemini_api_key: nextEnabled ? (geminiKey.trim() || null) : null,
         oauth_token: nextEnabled ? token : null,
+        target_playlist_id: nextEnabled ? (activePlaylist?.playlist_id || null) : null,
         rotation_day: nextDay,
         rotation_time: nextTime,
       });

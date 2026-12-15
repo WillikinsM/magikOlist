@@ -52,6 +52,14 @@ export const api = {
   },
   listPlaylists: () => apiRequest('/api/playlists'),
   listAccountPlaylists: (limit = 50) => apiRequest('/api/playlists/library', 'POST', { limit }),
+  extractByContributor: (playlist_id, contributor, tracks, new_title = null, privacy = 'PRIVATE') =>
+    apiRequest('/api/playlists/extract-contributor', 'POST', {
+      playlist_id,
+      contributor,
+      tracks,
+      ...(new_title?.trim() ? { new_title: new_title.trim() } : {}),
+      privacy,
+    }),
   getPlaylist: (playlist_id) => apiRequest(`/api/playlists/${playlist_id}`),
 
   // Shuffle
@@ -77,8 +85,22 @@ export const api = {
       ...(tracks ? { tracks, playlist_title } : {}),
     }),
   publishBlock: (block) => apiRequest('/api/blocks/publish', 'POST', { block }),
-  refreshRotation: (playlist_id, rotation_size = 150) =>
-    apiRequest('/api/blocks/rotation', 'POST', { playlist_id, rotation_size }),
+  refreshRotation: async (
+    playlist_id,
+    rotation_size = 150,
+    tracks = null,
+    playlist_title = null,
+    seen_video_ids = null
+  ) => {
+    const cloudEnabled = Boolean(await getLocalItem('cloud_automation_enabled'));
+    return apiRequest('/api/blocks/rotation', 'POST', {
+      playlist_id,
+      rotation_size,
+      persist_to_server: cloudEnabled,
+      ...(tracks ? { tracks, playlist_title } : {}),
+      ...(seen_video_ids ? { seen_video_ids } : {}),
+    });
+  },
 
   // AI Curation
   curate: (playlist_id, prompt, target_count = 50, tracks = null) =>

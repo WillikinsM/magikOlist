@@ -72,13 +72,17 @@ def refresh_car_rotation(
     req: RollingMixRequest,
     partitioner: CarPartitionerService = Depends(get_partitioner),
 ):
-    """Refreshes the dynamic rolling car rotation with unplayed tracks."""
+    """Refreshes the dynamic rolling offline rotation with unplayed tracks (stateless when client passes tracks)."""
     try:
         rotation = partitioner.refresh_rolling_rotation(
             master_playlist_id=req.playlist_id,
             rotation_size=req.rotation_size,
             oauth_token=req.oauth_token,
+            tracks=req.tracks,
+            playlist_name=req.playlist_title,
+            seen_video_ids=req.seen_video_ids,
+            persist_history=req.persist_to_server,
         )
         return rotation
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to refresh car rotation: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to refresh offline rotation: {e}")

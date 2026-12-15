@@ -23,8 +23,20 @@ class YouTubeMusicAdapter:
     """Adapter decoupling YouTube Data API v3 & ytmusicapi operations from domain logic."""
 
     @staticmethod
+    def _is_quota_exceeded(exc: Exception) -> bool:
+        """Detects YouTube Data API v3 daily quota exhaustion (HTTP 403 quotaExceeded)."""
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+            body = exc.response.text.lower()
+            if exc.response.status_code == 403 and ("quotaexceeded" in body or "quota" in body):
+                return True
+        msg = str(exc).lower()
+        return "quotaexceeded" in msg or "daily quota exceeded" in msg
+
+    @staticmethod
     def _is_rate_limit_or_transient(exc: Exception) -> bool:
-        """Detects HTTP 429 rate limits or transient 5xx/network errors safe to retry."""
+        """Detects HTTP 409/429 rate limits or transient 5xx/network errors safe to retry."""
+        if YouTubeMusicAdapter._is_quota_exceeded(exc):
+            return False
         msg = str(exc).lower()
         transient_signals = (
             "409",
@@ -32,7 +44,6 @@ class YouTubeMusicAdapter:
             "429",
             "too many requests",
             "rate limit",
-            "quota",
             "500",
             "502",
             "503",
@@ -252,6 +263,142 @@ class YouTubeMusicAdapter:
         return summaries
 
     @classmethod
+    def _extract_contributors_from_items(
+        cls,
+        items: list[dict[str, Any]],
+        mapping: dict[str, tuple[str, str | None]],
+    ) -> str | None:
+        """Parses playlistVideoRenderer.contributor and returns next continuation token if present."""
+        next_token: str | None = None
+        for entry in items:
+            if not isinstance(entry, dict):
+                continue
+            renderer = entry.get("playlistVideoRenderer")
+            if isinstance(renderer, dict):
+                vid = renderer.get("videoId")
+                contrib = renderer.get("contributor")
+                if vid and isinstance(contrib, dict):
+                    name_obj = contrib.get("name") or {}
+                    name = name_obj.get("simpleText")
+                    if not name and isinstance(name_obj.get("runs"), list):
+                        name = "".join(r.get("text", "") for r in name_obj["runs"] if isinstance(r, dict))
+                    browse_id = (
+                        contrib.get("endpoint", {})
+                        .get("browseEndpoint", {})
+                        .get("browseId")
+                    )
+                    if name:
+                        mapping[vid] = (name.strip(), browse_id)
+            cont = entry.get("continuationItemRenderer")
+            if isinstance(cont, dict):
+                token = (
+                    cont.get("continuationEndpoint", {})
+                    .get("continuationCommand", {})
+                    .get("token")
+                )
+                if token:
+                    next_token = token
+        return next_token
+
+    @classmethod
+    def _fetch_playlist_contributors(cls, clean_id: str, max_pages: int = 40) -> dict[str, tuple[str, str | None]]:
+        """
+        Best-effort lookup of per-track collaborators on collaborative YouTube playlists.
+        YouTube Data API v3 omits `addedBy`, so this reads `playlistVideoRenderer.contributor`
+        from the playlist's public web data (stopping after page 1 if not collaborative).
+        """
+        mapping: dict[str, tuple[str, str | None]] = {}
+        try:
+            web_headers = {
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Cookie": "SOCS=CAI",
+            }
+            resp = httpx.get(
+                f"https://www.youtube.com/playlist?list={clean_id}",
+                headers=web_headers,
+                timeout=10.0,
+                follow_redirects=True,
+            )
+            if resp.status_code != 200:
+                return mapping
+
+            html = resp.text
+            data_match = re.search(r"var ytInitialData\s*=\s*(\{.*?\});</script>", html, re.DOTALL)
+            if not data_match:
+                data_match = re.search(r"ytInitialData\"\s*\]\s*=\s*(\{.*?\});</script>", html, re.DOTALL)
+            if not data_match:
+                return mapping
+
+            initial_data = json.loads(data_match.group(1))
+            api_key_match = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html)
+            api_key = api_key_match.group(1) if api_key_match else None
+
+            # Locate playlistVideoListRenderer.contents
+            contents: list[dict[str, Any]] = []
+            tabs = (
+                initial_data.get("contents", {})
+                .get("twoColumnBrowseResultsRenderer", {})
+                .get("tabs", [])
+            )
+            for tab in tabs:
+                sec_list = (
+                    tab.get("tabRenderer", {})
+                    .get("content", {})
+                    .get("sectionListRenderer", {})
+                    .get("contents", [])
+                )
+                for sec in sec_list:
+                    items = (
+                        sec.get("itemSectionRenderer", {})
+                        .get("contents", [])
+                    )
+                    for it in items:
+                        pl_list = it.get("playlistVideoListRenderer")
+                        if isinstance(pl_list, dict):
+                            contents = pl_list.get("contents", [])
+                            break
+
+            next_token = cls._extract_contributors_from_items(contents, mapping)
+            # If page 1 has no contributor metadata, this is not a collaborative playlist
+            if not mapping or not next_token or not api_key:
+                return mapping
+
+            for _ in range(max_pages - 1):
+                if not next_token:
+                    break
+                cont_resp = httpx.post(
+                    f"https://www.youtube.com/youtubei/v1/browse?key={api_key}",
+                    headers={**web_headers, "Content-Type": "application/json"},
+                    json={
+                        "context": {
+                            "client": {
+                                "clientName": "WEB",
+                                "clientVersion": "2.20240726.00.00",
+                                "hl": "en",
+                            }
+                        },
+                        "continuation": next_token,
+                    },
+                    timeout=10.0,
+                )
+                if cont_resp.status_code != 200:
+                    break
+                cont_data = cont_resp.json()
+                actions = cont_data.get("onResponseReceivedActions", [])
+                page_items: list[dict[str, Any]] = []
+                for act in actions:
+                    append_items = act.get("appendContinuationItemsAction", {}).get("continuationItems", [])
+                    if append_items:
+                        page_items.extend(append_items)
+                if not page_items:
+                    break
+                next_token = cls._extract_contributors_from_items(page_items, mapping)
+        except Exception as e:
+            logger.warning("Contributor enrichment skipped", playlist_id=clean_id, error=str(e))
+        return mapping
+
+    @classmethod
     def _fetch_playlist_via_data_api(
         cls,
         clean_id: str,
@@ -286,6 +433,9 @@ class YouTubeMusicAdapter:
 
         tracks: list[Track] = []
         page_token: str | None = None
+        playlist_owner_name = snippet.get("channelTitle") or None
+        playlist_owner_id = snippet.get("channelId") or None
+        contributor_map = cls._fetch_playlist_contributors(clean_id)
 
         while True:
             params: dict[str, Any] = {
@@ -327,6 +477,10 @@ class YouTubeMusicAdapter:
                     or item_thumbs.get("default", {}).get("url")
                 )
 
+                contrib_info = contributor_map.get(vid)
+                added_by_name = contrib_info[0] if contrib_info else playlist_owner_name
+                added_by_id = contrib_info[1] if contrib_info else playlist_owner_id
+
                 tracks.append(
                     Track(
                         video_id=vid,
@@ -338,6 +492,8 @@ class YouTubeMusicAdapter:
                         set_video_id=item.get("id"),  # Official playlistItem ID for reordering
                         thumbnail_url=item_thumb,
                         original_position=len(tracks),
+                        added_by=added_by_name,
+                        added_by_id=added_by_id,
                     )
                 )
                 if max_tracks and len(tracks) >= max_tracks:
@@ -521,6 +677,12 @@ class YouTubeMusicAdapter:
                 try:
                     cls._execute_with_backoff(_insert_item)
                 except Exception as e:
+                    if cls._is_quota_exceeded(e):
+                        raise RuntimeError(
+                            f"YouTube Data API daily quota exceeded after adding {idx} of {total} tracks "
+                            f"(default Google Cloud limit is 10,000 units/day ≈ 200 writes). "
+                            f"Quota resets at midnight Pacific Time."
+                        ) from e
                     logger.warning("Skipping track that failed to insert", video_id=vid, error=str(e))
 
                 if progress_callback:
@@ -619,6 +781,12 @@ class YouTubeMusicAdapter:
                         progress_callback(idx + 1, total, track.title)
                     cls._polite_delay(extra_pause=1.5 if (idx > 0 and idx % 50 == 0) else 0.0)
                 except Exception as e:
+                    if cls._is_quota_exceeded(e):
+                        raise RuntimeError(
+                            f"YouTube Data API daily quota exceeded after reordering {idx} of {total} tracks "
+                            f"(default Google Cloud limit is 10,000 units/day ≈ 200 writes). "
+                            f"Quota resets at midnight Pacific Time."
+                        ) from e
                     logger.warning("Error moving track via Data API v3", error=str(e), position=idx)
                     if progress_callback:
                         progress_callback(idx + 1, total, track.title)

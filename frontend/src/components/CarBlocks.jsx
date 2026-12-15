@@ -108,16 +108,29 @@ export function CarBlocks({ playlist, isConnected, onRequestConnect }) {
   const handleRefreshRotation = async () => {
     if (!playlist?.playlist_id) return;
     if (!isConnected) {
-      setActionError('Connect your YouTube Music account first to update your rotating car playlist.');
+      setActionError('Connect your YouTube Music account first to update your rotating offline playlist.');
       return;
     }
     setIsRotating(true);
     setActionError(null);
     try {
-      const res = await api.refreshRotation(playlist.playlist_id, blockSize);
+      const historyKey = `rotation_history_${playlist.playlist_id}`;
+      const seen = (await getLocalItem(historyKey)) || [];
+      const res = await api.refreshRotation(
+        playlist.playlist_id,
+        blockSize,
+        playlist.tracks,
+        playlist.title,
+        Array.isArray(seen) ? seen : []
+      );
+      if (Array.isArray(res.included_video_ids) && res.included_video_ids.length > 0) {
+        const merged = Array.from(new Set([...(Array.isArray(seen) ? seen : []), ...res.included_video_ids]));
+        const nextHistory = merged.length >= (playlist.tracks?.length || 0) ? res.included_video_ids : merged;
+        await setLocalItem(historyKey, nextHistory);
+      }
       setRotationResult(res);
     } catch (e) {
-      setActionError(`Could not cycle car rotation: ${e.message || 'Request failed'}.`);
+      setActionError(`Could not cycle offline rotation: ${e.message || 'Request failed'}.`);
     } finally {
       setIsRotating(false);
     }
@@ -184,7 +197,9 @@ export function CarBlocks({ playlist, isConnected, onRequestConnect }) {
           <div class="flex flex-wrap justify-between gap-1 text-xs text-ivory-300 mb-1.5 font-medium">
             <span>
               Playlist size: <strong class="text-amber-500 font-mono">{blockSize} tracks</strong>{' '}
-              <span class="text-ivory-500 font-normal">(~{Math.round(blockSize * 4.2)} MB)</span>
+              <span class="text-ivory-500 font-normal">
+                (~{Math.round(blockSize * 4.2)} MB · ~{((blockSize * 50) + 50).toLocaleString()} / 10,000 daily API units)
+              </span>
             </span>
             <span class="text-ivory-500 font-mono whitespace-nowrap">
               {blocks.length} {blocks.length === 1 ? 'playlist' : 'playlists'}
