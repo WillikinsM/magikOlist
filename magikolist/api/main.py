@@ -1,5 +1,6 @@
 """Main FastAPI application for Magikolist."""
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
@@ -180,15 +181,18 @@ if not FRONTEND_DIST.exists():
     FRONTEND_DIST = Path(__file__).parent.parent.parent / "frontend" / "dist"
 
 if FRONTEND_DIST.exists():
+    FRONTEND_DIST_ROOT = os.path.realpath(str(FRONTEND_DIST))
+    INDEX_HTML_PATH = os.path.join(FRONTEND_DIST_ROOT, "index.html")
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
 
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
-        file_path = FRONTEND_DIST / full_path
-        if file_path.is_file():
-            headers = {"Cache-Control": "no-cache"} if full_path == "sw.js" else None
-            return FileResponse(file_path, headers=headers)
-        return FileResponse(FRONTEND_DIST / "index.html")
+        rel_path = full_path.lstrip("/")
+        candidate = os.path.realpath(os.path.join(FRONTEND_DIST_ROOT, rel_path))
+        if candidate.startswith(FRONTEND_DIST_ROOT + os.sep) and os.path.isfile(candidate):
+            headers = {"Cache-Control": "no-cache"} if rel_path == "sw.js" else None
+            return FileResponse(candidate, headers=headers)
+        return FileResponse(INDEX_HTML_PATH)
 else:
     # Fallback pre-rendered landing page when frontend is not yet built
     @app.get("/")

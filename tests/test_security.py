@@ -31,3 +31,14 @@ def test_secret_masking():
     assert vault.mask("AIzaSyD1234567890abcdef") == "AIzaSy...cdef"
     assert vault.mask("short") == "****"
     assert vault.mask(None) == ""
+
+
+def test_spa_static_path_traversal_blocked():
+    from fastapi.testclient import TestClient
+    from magikolist.api.main import app
+
+    client = TestClient(app)
+    for malicious_path in ("/../../etc/passwd", "/%2e%2e/%2e%2e/etc/passwd", "//etc/passwd", "/../.env"):
+        resp = client.get(malicious_path)
+        assert "root:x:0:0" not in resp.text
+        assert "YTMUSIC_CLIENT_SECRET" not in resp.text
