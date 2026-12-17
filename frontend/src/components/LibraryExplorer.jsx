@@ -225,11 +225,6 @@ export function LibraryExplorer({ playlist, isConnected }) {
                     Extract <strong class="text-amber-400 font-mono">{selectedContributorObj.count.toLocaleString()}</strong> tracks added by{' '}
                     <strong>{selectedContributorObj.name}</strong>
                   </span>
-                  {selectedContributorObj.count > 180 && (
-                    <span class="text-amber-400 font-mono text-xs">
-                      ~{((selectedContributorObj.count * 50) + 50).toLocaleString()} API units
-                    </span>
-                  )}
                 </div>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input

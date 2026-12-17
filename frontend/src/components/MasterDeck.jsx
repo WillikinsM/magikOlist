@@ -587,22 +587,6 @@ export function MasterDeck({
         </div>
       )}
 
-      {/* YouTube API Daily Quota Estimator for Large Playlists (>180 tracks) */}
-      {isConnected && playlist && (playlist.track_count || 0) > 180 && !isShuffling && (
-        <div class="px-5 sm:px-6 py-2.5 text-xs bg-amber-950/30 border-t border-amber-500/30 text-amber-300 flex flex-wrap items-center justify-between gap-2 font-sans">
-          <span>
-            <strong class="font-mono">Quota heads-up:</strong> Writing{' '}
-            <strong class="font-mono">{playlist.track_count.toLocaleString()}</strong> tracks costs ~
-            <strong class="font-mono">
-              {((playlist.track_count * 50) + (mode === 'mirror' ? 50 : 0)).toLocaleString()}
-            </strong>{' '}
-            YouTube API units (default Google Cloud daily limit is{' '}
-            <strong class="font-mono">10,000</strong> ≈ 200 track writes/day). For huge libraries, publish smaller chunks in{' '}
-            <strong>Offline playlist chunks</strong> below.
-          </span>
-        </div>
-      )}
-
       {/* Disabled Reason Cue */}
       {!isConnected && playlist && (
         <div class="px-6 py-2 text-xs text-ivory-400 bg-obsidian-950/60 border-t border-obsidian-800">

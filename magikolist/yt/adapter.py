@@ -522,7 +522,12 @@ class YouTubeMusicAdapter:
         oauth_credentials: dict | str | None = None,
         max_tracks: int | None = None,
     ) -> PlaylistDetail:
-        """Fetches complete playlist with continuation tokens for large playlists (public or private)."""
+        """
+        Fetches complete playlist with continuation tokens (public, unlisted, or private).
+        Uses ytmusicapi FIRST (0 Google Cloud API quota units + real durations, albums, and
+        InnerTube setVideoIds for zero-quota in-place reordering). Falls back to YouTube Data
+        API v3 only if ytmusicapi cannot read a private playlist.
+        """
         start_time = time.time()
 
         # Clean playlist ID if full URL was pasted
@@ -532,88 +537,119 @@ class YouTubeMusicAdapter:
 
         logger.info("Fetching playlist", playlist_id=clean_id)
 
-        access_token = cls._get_valid_access_token(oauth_credentials)
-        if access_token:
+        raw_playlist = None
+        if oauth_credentials:
             try:
-                detail = cls._fetch_playlist_via_data_api(clean_id, access_token, max_tracks=max_tracks)
-                duration = time.time() - start_time
-                SYNC_DURATION_SECONDS.observe(duration)
-                TRACKS_SYNCED_TOTAL.inc(len(detail.tracks))
-                logger.info(
-                    "Successfully fetched playlist via YouTube Data API v3",
-                    playlist_id=clean_id,
-                    track_count=len(detail.tracks),
-                    duration_seconds=round(duration, 2),
-                )
-                return detail
-            except Exception as data_api_err:
+                auth_client = cls.get_client(oauth_credentials)
+                raw_playlist = cls._execute_with_backoff(auth_client.get_playlist, clean_id, limit=max_tracks)
+            except Exception as auth_ytm_err:
                 logger.warning(
-                    "YouTube Data API v3 fetch failed; falling back to public ytmusicapi fetch",
+                    "Authenticated ytmusicapi fetch failed; trying public ytmusicapi fetch",
                     playlist_id=clean_id,
-                    error=str(data_api_err),
+                    error=str(auth_ytm_err),
                 )
 
-        # Unauthenticated / public ytmusicapi fetch
-        client = YTMusic()
-        raw_playlist = client.get_playlist(clean_id, limit=max_tracks)
-
-        title = raw_playlist.get("title", "Untitled Playlist")
-        description = raw_playlist.get("description", "")
-        privacy = raw_playlist.get("privacy", "PRIVATE")
-        thumbnails = raw_playlist.get("thumbnails", [])
-        thumb_url = thumbnails[-1]["url"] if thumbnails else None
-        raw_tracks = raw_playlist.get("tracks", [])
-
-        tracks: list[Track] = []
-        for idx, item in enumerate(raw_tracks):
-            vid = item.get("videoId")
-            if not vid:
-                continue
-
-            item_title = item.get("title", "Unknown Title")
-            artists = [a.get("name") for a in item.get("artists", []) if a.get("name")]
-            if not artists:
-                artists = ["Unknown Artist"]
-            album = item.get("album", {}).get("name") if item.get("album") else None
-            duration_sec = item.get("duration_seconds", 0)
-            duration_text = item.get("duration", "")
-            set_video_id = item.get("setVideoId")
-            item_thumbs = item.get("thumbnails", [])
-            item_thumb = item_thumbs[-1]["url"] if item_thumbs else None
-
-            tracks.append(
-                Track(
-                    video_id=vid,
-                    title=item_title,
-                    artists=artists,
-                    album=album,
-                    duration_seconds=duration_sec,
-                    duration_text=duration_text,
-                    set_video_id=set_video_id,
-                    thumbnail_url=item_thumb,
-                    original_position=idx,
+        if raw_playlist is None:
+            try:
+                public_client = YTMusic()
+                raw_playlist = cls._execute_with_backoff(public_client.get_playlist, clean_id, limit=max_tracks)
+            except Exception as pub_ytm_err:
+                logger.warning(
+                    "Public ytmusicapi fetch failed; falling back to YouTube Data API v3",
+                    playlist_id=clean_id,
+                    error=str(pub_ytm_err),
                 )
+
+        if raw_playlist is not None:
+            title = raw_playlist.get("title", "Untitled Playlist")
+            description = raw_playlist.get("description", "") or ""
+            privacy_raw = str(raw_playlist.get("privacy", "PRIVATE")).upper()
+            privacy = privacy_raw if privacy_raw in ("PRIVATE", "PUBLIC", "UNLISTED") else "PRIVATE"
+            thumbnails = raw_playlist.get("thumbnails", [])
+            thumb_url = thumbnails[-1]["url"] if thumbnails else None
+            raw_tracks = raw_playlist.get("tracks", [])
+            author_obj = raw_playlist.get("author")
+            playlist_owner_name = (
+                author_obj.get("name")
+                if isinstance(author_obj, dict)
+                else (str(author_obj) if author_obj else None)
+            )
+            playlist_owner_id = author_obj.get("id") if isinstance(author_obj, dict) else None
+            contributor_map = cls._fetch_playlist_contributors(clean_id)
+
+            tracks: list[Track] = []
+            for idx, item in enumerate(raw_tracks):
+                vid = item.get("videoId")
+                if not vid:
+                    continue
+
+                item_title = item.get("title", "Unknown Title")
+                artists = [a.get("name") for a in item.get("artists", []) if a.get("name")]
+                if not artists:
+                    artists = ["Unknown Artist"]
+                album = item.get("album", {}).get("name") if isinstance(item.get("album"), dict) else None
+                duration_sec = item.get("duration_seconds", 0) or 0
+                duration_text = item.get("duration", "") or ""
+                set_video_id = item.get("setVideoId")
+                item_thumbs = item.get("thumbnails", [])
+                item_thumb = item_thumbs[-1]["url"] if item_thumbs else None
+                contrib_info = contributor_map.get(vid)
+                added_by_name = contrib_info[0] if contrib_info else playlist_owner_name
+                added_by_id = contrib_info[1] if contrib_info else playlist_owner_id
+
+                tracks.append(
+                    Track(
+                        video_id=vid,
+                        title=item_title,
+                        artists=artists,
+                        album=album,
+                        duration_seconds=duration_sec,
+                        duration_text=duration_text,
+                        set_video_id=set_video_id,
+                        thumbnail_url=item_thumb,
+                        original_position=idx,
+                        added_by=added_by_name,
+                        added_by_id=added_by_id,
+                    )
+                )
+
+            duration = time.time() - start_time
+            SYNC_DURATION_SECONDS.observe(duration)
+            TRACKS_SYNCED_TOTAL.inc(len(tracks))
+            logger.info(
+                "Successfully fetched playlist via ytmusicapi (0 API quota)",
+                playlist_id=clean_id,
+                track_count=len(tracks),
+                duration_seconds=round(duration, 2),
             )
 
+            return PlaylistDetail(
+                playlist_id=clean_id,
+                title=title,
+                description=description,
+                track_count=len(tracks),
+                privacy=privacy,  # type: ignore[arg-type]
+                thumbnail_url=thumb_url,
+                author=playlist_owner_name,
+                tracks=tracks,
+            )
+
+        # Fallback: YouTube Data API v3 (for private playlists when ytmusicapi cannot read them)
+        access_token = cls._get_valid_access_token(oauth_credentials)
+        if not access_token:
+            raise ValueError(f"Could not fetch playlist '{clean_id}'. Connect your YouTube account if it is private.")
+
+        detail = cls._fetch_playlist_via_data_api(clean_id, access_token, max_tracks=max_tracks)
         duration = time.time() - start_time
         SYNC_DURATION_SECONDS.observe(duration)
-        TRACKS_SYNCED_TOTAL.inc(len(tracks))
+        TRACKS_SYNCED_TOTAL.inc(len(detail.tracks))
         logger.info(
-            "Successfully fetched playlist via ytmusicapi",
+            "Successfully fetched private playlist via YouTube Data API v3 fallback",
             playlist_id=clean_id,
-            track_count=len(tracks),
+            track_count=len(detail.tracks),
             duration_seconds=round(duration, 2),
         )
-
-        return PlaylistDetail(
-            playlist_id=clean_id,
-            title=title,
-            description=description,
-            track_count=len(tracks),
-            privacy=privacy,
-            thumbnail_url=thumb_url,
-            tracks=tracks,
-        )
+        return detail
 
     @classmethod
     def create_playlist_with_tracks(
@@ -627,17 +663,67 @@ class YouTubeMusicAdapter:
         progress_callback=None,
         track_titles: list[str] | None = None,
     ) -> str:
-        """Creates a new playlist and populates it safely with polite pacing and 429 backoff."""
+        """
+        Creates a new playlist and populates it in 50-track batches via ytmusicapi (0 Google Cloud
+        API quota units). Falls back to YouTube Data API v3 only for small playlists (<=180 tracks)
+        if ytmusicapi auth is rejected.
+        """
         if not oauth_credentials:
             raise ValueError("Authentication required to create playlists on YouTube")
 
-        access_token = cls._get_valid_access_token(oauth_credentials)
-        if access_token:
+        total = len(video_ids)
+        try:
+            client = cls.get_client(oauth_credentials)
+            first_batch = video_ids[:batch_size]
+            remaining = video_ids[batch_size:]
+
+            logger.info("Creating playlist via ytmusicapi (0 API quota)", title=title, total_tracks=total)
+            new_playlist_id = cls._execute_with_backoff(
+                client.create_playlist,
+                title=title,
+                description=description,
+                privacy_status=privacy,
+                video_ids=first_batch if first_batch else None,
+            )
+            if not isinstance(new_playlist_id, str) or not new_playlist_id:
+                raise RuntimeError(f"Unexpected create_playlist response: {new_playlist_id}")
+
+            if progress_callback:
+                progress_callback(len(first_batch), total, f"Added batch 1 ({len(first_batch)} / {total})")
+
+            for i in range(0, len(remaining), batch_size):
+                cls._polite_delay()
+                chunk = remaining[i : i + batch_size]
+                cls._execute_with_backoff(
+                    client.add_playlist_items,
+                    playlistId=new_playlist_id,
+                    videoIds=chunk,
+                    duplicates=True,
+                )
+                if progress_callback:
+                    done = min(total, len(first_batch) + i + len(chunk))
+                    progress_callback(done, total, f"Added {done} / {total} tracks")
+
+            logger.info("Playlist created via ytmusicapi (0 API quota)", playlist_id=new_playlist_id)
+            return new_playlist_id
+        except Exception as ytm_err:
+            logger.warning("ytmusicapi create_playlist failed", error=str(ytm_err), total_tracks=total)
+            access_token = cls._get_valid_access_token(oauth_credentials)
+            if not access_token:
+                raise
+            if total > 180:
+                raise RuntimeError(
+                    f"ytmusicapi rejected the OAuth token ({ytm_err}). Refusing to fall back to YouTube Data API v3 "
+                    f"for {total} tracks because Data API v3 costs 50 quota units/track (limit ~200/day). "
+                    f"Disconnect and reconnect your Google account so a fresh YouTube TV OAuth token is issued."
+                ) from ytm_err
+
+            # Small-playlist fallback via YouTube Data API v3
             headers = {
                 "Authorization": f"Bearer {access_token}",
                 "Content-Type": "application/json",
             }
-            logger.info("Creating playlist via YouTube Data API v3", title=title, total_tracks=len(video_ids))
+            logger.info("Falling back to YouTube Data API v3 for small playlist", title=title, total_tracks=total)
 
             def _create_pl() -> str:
                 r = httpx.post(
@@ -654,7 +740,6 @@ class YouTubeMusicAdapter:
                 return r.json()["id"]
 
             new_playlist_id = cls._execute_with_backoff(_create_pl)
-            total = len(video_ids)
 
             for idx, vid in enumerate(video_ids):
                 cls._polite_delay(extra_pause=1.0 if (idx > 0 and idx % 50 == 0) else 0.0)
@@ -679,9 +764,7 @@ class YouTubeMusicAdapter:
                 except Exception as e:
                     if cls._is_quota_exceeded(e):
                         raise RuntimeError(
-                            f"YouTube Data API daily quota exceeded after adding {idx} of {total} tracks "
-                            f"(default Google Cloud limit is 10,000 units/day ≈ 200 writes). "
-                            f"Quota resets at midnight Pacific Time."
+                            f"YouTube Data API daily quota exceeded after adding {idx} of {total} tracks."
                         ) from e
                     logger.warning("Skipping track that failed to insert", video_id=vid, error=str(e))
 
@@ -689,39 +772,7 @@ class YouTubeMusicAdapter:
                     label = track_titles[idx] if track_titles and idx < len(track_titles) else f"Track {idx + 1}"
                     progress_callback(idx + 1, total, label)
 
-            logger.info("Playlist successfully created via YouTube Data API v3", playlist_id=new_playlist_id)
             return new_playlist_id
-
-        # Fallback for browser-header auth
-        client = cls.get_client(oauth_credentials)
-        total = len(video_ids)
-        first_batch = video_ids[:batch_size]
-        remaining = video_ids[batch_size:]
-
-        new_playlist_id = cls._execute_with_backoff(
-            client.create_playlist,
-            title=title,
-            description=description,
-            privacy_status=privacy,
-            video_ids=first_batch if first_batch else None,
-        )
-        if progress_callback:
-            progress_callback(len(first_batch), total, f"Inserted batch 1 ({len(first_batch)} tracks)")
-
-        for i in range(0, len(remaining), batch_size):
-            cls._polite_delay()
-            chunk = remaining[i : i + batch_size]
-            cls._execute_with_backoff(
-                client.add_playlist_items,
-                playlistId=new_playlist_id,
-                videoIds=chunk,
-                duplicates=True,
-            )
-            if progress_callback:
-                done = min(total, len(first_batch) + i + len(chunk))
-                progress_callback(done, total, f"Inserted {done} / {total} tracks")
-
-        return new_playlist_id
 
     @classmethod
     def reorder_playlist_in_place(
@@ -732,75 +783,47 @@ class YouTubeMusicAdapter:
         progress_callback=None,
     ) -> None:
         """
-        Reorders tracks in an existing playlist to match desired_track_order.
-        Applies jittered pacing and exponential backoff on HTTP 429/transient errors.
+        Reorders tracks in an existing playlist using ytmusicapi (0 Google Cloud API quota units).
+        Applies jittered pacing and exponential backoff on transient errors.
         """
         if not oauth_credentials:
             raise ValueError("Authentication required to reorder playlists")
 
         clean_id = playlist_id.split("list=")[-1].split("&")[0]
-        access_token = cls._get_valid_access_token(oauth_credentials)
-
-        if access_token:
-            headers = {
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json",
-            }
-            logger.info(
-                "Reordering playlist in-place via YouTube Data API v3",
-                playlist_id=clean_id,
-                track_count=len(desired_track_order),
-            )
-            total = len(desired_track_order)
-            for idx, track in enumerate(desired_track_order):
-                if not track.set_video_id:
-                    if progress_callback:
-                        progress_callback(idx + 1, total, track.title)
-                    continue
-
-                def _move_item(item_id: str = track.set_video_id, pos: int = idx, vid: str = track.video_id) -> None:
-                    r = httpx.put(
-                        f"{YT_DATA_API_BASE}/playlistItems",
-                        headers=headers,
-                        params={"part": "snippet"},
-                        json={
-                            "id": item_id,
-                            "snippet": {
-                                "playlistId": clean_id,
-                                "resourceId": {"kind": "youtube#video", "videoId": vid},
-                                "position": pos,
-                            },
-                        },
-                        timeout=15.0,
-                    )
-                    r.raise_for_status()
-
-                try:
-                    cls._execute_with_backoff(_move_item)
-                    if progress_callback:
-                        progress_callback(idx + 1, total, track.title)
-                    cls._polite_delay(extra_pause=1.5 if (idx > 0 and idx % 50 == 0) else 0.0)
-                except Exception as e:
-                    if cls._is_quota_exceeded(e):
-                        raise RuntimeError(
-                            f"YouTube Data API daily quota exceeded after reordering {idx} of {total} tracks "
-                            f"(default Google Cloud limit is 10,000 units/day ≈ 200 writes). "
-                            f"Quota resets at midnight Pacific Time."
-                        ) from e
-                    logger.warning("Error moving track via Data API v3", error=str(e), position=idx)
-                    if progress_callback:
-                        progress_callback(idx + 1, total, track.title)
-
-            logger.info("Finished reordering playlist in-place via YouTube Data API v3", playlist_id=clean_id)
-            return
-
-        # Fallback for browser-header auth
         client = cls.get_client(oauth_credentials)
         total = len(desired_track_order)
+
+        logger.info(
+            "Reordering playlist in-place via ytmusicapi (0 API quota)",
+            playlist_id=clean_id,
+            track_count=total,
+        )
+
+        # Ensure we have InnerTube setVideoIds (not Data API v3 playlistItem IDs)
+        working_order = list(desired_track_order)
+        if working_order and (not working_order[0].set_video_id or len(working_order[0].set_video_id) > 32):
+            try:
+                fresh = cls._execute_with_backoff(client.get_playlist, clean_id, limit=None)
+                vid_to_set_ids: dict[str, list[str]] = {}
+                for item in fresh.get("tracks", []):
+                    vid = item.get("videoId")
+                    svid = item.get("setVideoId")
+                    if vid and svid:
+                        vid_to_set_ids.setdefault(vid, []).append(svid)
+                refreshed: list[Track] = []
+                for t in working_order:
+                    pool = vid_to_set_ids.get(t.video_id)
+                    svid = pool.pop(0) if pool else t.set_video_id
+                    refreshed.append(t.model_copy(update={"set_video_id": svid}))
+                working_order = refreshed
+            except Exception as refresh_err:
+                logger.warning("Could not refresh InnerTube setVideoIds", error=str(refresh_err))
+
         moves_executed = 0
+        consecutive_errors = 0
         for i in range(total - 1):
-            curr = desired_track_order[i]
-            successor = desired_track_order[i + 1]
+            curr = working_order[i]
+            successor = working_order[i + 1]
             if curr.set_video_id and successor.set_video_id:
                 try:
                     cls._execute_with_backoff(
@@ -809,21 +832,36 @@ class YouTubeMusicAdapter:
                         moveItem=(curr.set_video_id, successor.set_video_id),
                     )
                     moves_executed += 1
+                    consecutive_errors = 0
                     if progress_callback:
                         progress_callback(i + 1, total, curr.title)
                     extra_breather = 1.5 if moves_executed % 50 == 0 else 0.0
                     cls._polite_delay(extra_pause=extra_breather)
                 except Exception as e:
-                    logger.warning("Error moving track in playlist", error=str(e), index=i)
+                    consecutive_errors += 1
+                    logger.warning("Error moving track via ytmusicapi", error=str(e), index=i)
+                    if consecutive_errors >= 5 and moves_executed == 0:
+                        raise RuntimeError(
+                            f"YouTube Music rejected in-place reorder ({e}). "
+                            f"Try disconnecting and reconnecting your Google account in Settings so a fresh "
+                            f"YouTube TV OAuth session is issued."
+                        ) from e
                     if progress_callback:
                         progress_callback(i + 1, total, curr.title)
         if progress_callback and total > 0:
-            progress_callback(total, total, desired_track_order[-1].title)
+            progress_callback(total, total, working_order[-1].title)
+
+        logger.info(
+            "Finished reordering playlist in-place via ytmusicapi (0 API quota)",
+            playlist_id=clean_id,
+            moves_executed=moves_executed,
+        )
 
     @staticmethod
     def start_device_oauth() -> dict[str, Any]:
         """
-        Starts the Google Device Code OAuth flow using server-configured OAuth credentials.
+        Starts the YouTube TV Device Code OAuth flow via ytmusicapi's OAuthCredentials
+        so the resulting token works natively on ytmusicapi (0 API quota) AND YouTube Data API v3.
         """
         if not settings.YTMUSIC_CLIENT_ID:
             raise ValueError(
@@ -831,35 +869,25 @@ class YouTubeMusicAdapter:
                 "YTMUSIC_CLIENT_SECRET in .env using a Google Cloud 'TVs and Limited Input devices' OAuth client."
             )
 
-        SCOPE = "https://www.googleapis.com/auth/youtube"
-
-        response = httpx.post(
-            GOOGLE_DEVICE_CODE_URL,
-            data={"client_id": settings.YTMUSIC_CLIENT_ID, "scope": SCOPE},
-            timeout=10.0,
+        creds = OAuthCredentials(
+            client_id=settings.YTMUSIC_CLIENT_ID,
+            client_secret=settings.YTMUSIC_CLIENT_SECRET or "",
         )
-        response.raise_for_status()
-        return response.json()
+        return dict(creds.get_code())
 
     @staticmethod
     def poll_device_token(device_code: str) -> dict[str, Any]:
-        """Polls Google for the completed authorization token and stamps expires_at."""
+        """Polls Google for the completed authorization token via ytmusicapi's OAuthCredentials."""
         if not settings.YTMUSIC_CLIENT_ID:
             raise ValueError(
                 "Google OAuth is not configured on this server. Set YTMUSIC_CLIENT_ID and YTMUSIC_CLIENT_SECRET in .env."
             )
 
-        response = httpx.post(
-            GOOGLE_TOKEN_URL,
-            data={
-                "client_id": settings.YTMUSIC_CLIENT_ID,
-                "client_secret": settings.YTMUSIC_CLIENT_SECRET or "",
-                "device_code": device_code,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-            },
-            timeout=10.0,
+        creds = OAuthCredentials(
+            client_id=settings.YTMUSIC_CLIENT_ID,
+            client_secret=settings.YTMUSIC_CLIENT_SECRET or "",
         )
-        data = response.json()
+        data = dict(creds.token_from_code(device_code))
         if "access_token" in data and "expires_in" in data:
             data["expires_at"] = int(time.time()) + int(data["expires_in"])
         return data

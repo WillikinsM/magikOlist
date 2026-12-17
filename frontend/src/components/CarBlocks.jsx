@@ -197,9 +197,7 @@ export function CarBlocks({ playlist, isConnected, onRequestConnect }) {
           <div class="flex flex-wrap justify-between gap-1 text-xs text-ivory-300 mb-1.5 font-medium">
             <span>
               Playlist size: <strong class="text-amber-500 font-mono">{blockSize} tracks</strong>{' '}
-              <span class="text-ivory-500 font-normal">
-                (~{Math.round(blockSize * 4.2)} MB · ~{((blockSize * 50) + 50).toLocaleString()} / 10,000 daily API units)
-              </span>
+              <span class="text-ivory-500 font-normal">(~{Math.round(blockSize * 4.2)} MB)</span>
             </span>
             <span class="text-ivory-500 font-mono whitespace-nowrap">
               {blocks.length} {blocks.length === 1 ? 'playlist' : 'playlists'}
