@@ -99,6 +99,7 @@ jobs:
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key "${DEPLOY_USER}@${DEPLOY_HOST}" "
             set -e
+            export XDG_RUNTIME_DIR=\"/run/user/\$(id -u)\"
             cd ${DEPLOY_DIR}
             git pull --ff-only
             podman build -t localhost/magikolist_magikolist:latest -f Containerfile .
