@@ -2,6 +2,7 @@ import { useState, useEffect } from 'preact/hooks';
 import { api } from '../utils/api';
 import { getLocalItem, setLocalItem, clearAllLocalData } from '../utils/storage';
 import { ConfirmModal } from './ConfirmModal';
+import { GeminiKeyModal } from './GeminiKeyModal';
 
 const ROTATION_DAYS = [
   { value: 'daily', label: 'Every day' },
@@ -22,6 +23,7 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
   const [isSavingCloud, setIsSavingCloud] = useState(false);
   const [statusBanner, setStatusBanner] = useState(null);
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
+  const [showGeminiGuide, setShowGeminiGuide] = useState(false);
 
   useEffect(() => {
     loadSettings();
@@ -282,10 +284,18 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
           <div>
             <div class="flex items-center justify-between gap-2 mb-1">
               <span class="font-semibold text-ivory-200">Gemini AI Key</span>
-              <span class="text-xs text-ivory-500 font-mono whitespace-nowrap">Optional</span>
+              <button
+                type="button"
+                onClick={() => setShowGeminiGuide(true)}
+                aria-label="How to get a Gemini API key and safety disclosure"
+                class="inline-flex items-center space-x-1 text-xs font-mono px-2 py-0.5 rounded bg-amber-950/60 hover:bg-amber-900/60 text-amber-400 border border-amber-500/40 transition-colors whitespace-nowrap"
+              >
+                <span>?</span>
+                <span>How to get &amp; safety</span>
+              </button>
             </div>
             <p class="text-ivory-500 text-xs leading-relaxed font-sans">
-              Only needed for AI Vibe Extraction. Shuffling and car playlists work completely without a key.
+              Optional—only needed for AI Vibe Extraction. Shuffling and offline playlists work completely without a key.
             </p>
           </div>
 
@@ -342,6 +352,11 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
         isDestructive={true}
         onConfirm={handleConfirmDisconnect}
         onCancel={() => setShowDisconnectConfirm(false)}
+      />
+
+      <GeminiKeyModal
+        isOpen={showGeminiGuide}
+        onClose={() => setShowGeminiGuide(false)}
       />
     </section>
   );

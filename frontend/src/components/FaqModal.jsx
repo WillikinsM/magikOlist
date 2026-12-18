@@ -1,29 +1,40 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 
+const GITHUB_REPO_URL = 'https://github.com/WillikinsM/magikOlist';
+
 const FAQ_ITEMS = [
   {
+    q: 'Is this site running the exact code from GitHub? Can I verify everything?',
+    a: 'Yes. This live site is built and deployed directly from our public GitHub repository (WillikinsM/magikOlist) via automated GitHub Actions CI/CD—exactly as-is, with no hidden tracking or closed-source changes. You can inspect every line of the frontend, backend, API calls, and encryption logic on GitHub, or self-host your own instance.',
+    link: { label: 'Inspect the source code & CI/CD on GitHub →', href: GITHUB_REPO_URL },
+  },
+  {
+    q: 'How do I get started step by step?',
+    a: '1) Click "Connect Account" in the Master Deck, copy the 8-character code, open google.com/device, and approve access. 2) Pick one of your playlists from the dropdown—or paste any playlist URL/ID (including shared collaborative playlists). 3) Use True Shuffle, Offline Playlist Chunks, Contributor Extraction, or AI Vibe Filter right from the dashboard.',
+  },
+  {
     q: 'Why use True Shuffle instead of YouTube Music’s built-in shuffle?',
-    a: 'YouTube Music’s native shuffle favors recently played or popular tracks and often loops the same ~40 songs on large playlists. magikOlist uses an unbiased Fisher-Yates algorithm so every song in your playlist has an equal probability of playing. You can reorder the playlist in-place or create a separate shuffled copy with a custom name, watching live track-by-track progress.',
+    a: 'YouTube Music’s native shuffle favors recently played and popular songs, often looping the same ~40 tracks even on huge playlists. magikOlist runs a true Fisher-Yates shuffle so every single track has an equal chance to play. You can choose "In-place" (reorders your existing playlist directly) or "Separate copy" (creates a brand-new shuffled playlist with your own custom name), with a live track-by-track progress bar and ETA.',
   },
   {
     q: 'What are Offline Playlist Chunks and Weekly Rotation?',
-    a: 'Huge playlists (hundreds or thousands of songs) often freeze or fail to download offline on simple devices, older phones, or low-memory players. Offline Playlist Chunks splits your master playlist into lightweight pieces (50–300 tracks each) using your custom naming pattern ({n}, {start}, {end}, {name}). Weekly Rotation maintains a single rotating offline playlist refreshed with fresh unplayed tracks so you don’t hear repeats.',
+    a: 'Large playlists with hundreds or thousands of songs often freeze, lag, or fail to finish downloading offline on simple devices, older phones, and low-memory players. "Split playlists" divides your master playlist into small chunks (50–300 tracks each) with customizable names ({n}, {start}, {end}, {name}). "Weekly rotation" builds one fresh rotating offline playlist from unplayed tracks in your library so you never hear the same songs back-to-back.',
   },
   {
-    q: 'How do collaborative playlists and Contributor Extraction work?',
-    a: 'If you collaborate on a playlist owned by someone else, paste its YouTube Music link or ID once in the Master Deck—magikOlist remembers it locally in your dropdown for easy switching. In the Library Explorer, magikOlist detects who added each song on collaborative playlists, lets you filter by contributor, and extracts all tracks from a specific person into a brand-new playlist in one click.',
+    q: 'How do Collaborative Playlists and Contributor Extraction work?',
+    a: 'If you collaborate on a playlist owned by someone else, paste its link or ID once in the Master Deck—magikOlist remembers it locally in your browser dropdown for quick switching later. In "Library explorer", magikOlist detects who added each track on collaborative playlists, lets you click any contributor to filter their songs, and creates a new playlist containing only that contributor’s tracks in one click.',
   },
   {
-    q: 'What does Zero-Knowledge Privacy mean? What if I turn on 24/7 Automation?',
-    a: 'By default, magikOlist persists 0 bytes of your credentials or playlists on the server—your Google OAuth token, synced track list, and optional Gemini key stay strictly inside your browser’s IndexedDB. Only if you explicitly enable 24/7 Server Automation in Settings are your credentials encrypted (AES-256-GCM) on the server so scheduled rotations can run while your browser is closed. Toggling 24/7 Automation off immediately deletes your keys and cached playlist from the server.',
+    q: 'What does "Zero data on server" mean? What changes if I enable 24/7 Automation?',
+    a: 'By default, 0 bytes of your credentials or playlists are saved on the server—your Google OAuth token, synced track list, and optional Gemini key live strictly inside your browser’s IndexedDB and are dropped from server RAM right after each request. Only if you manually toggle ON "24/7 Server Automation" in Settings are your tokens encrypted (AES-256-GCM) on the server so offline playlists can auto-refresh on your chosen day and time. Toggling it OFF immediately deletes your encrypted keys and cached playlist from the server.',
   },
   {
     q: 'Do I need a Google Gemini API key?',
-    a: 'No—it is 100% optional. True Shuffle, Offline Playlist Chunks, Weekly Rotation, Library Search, and Contributor Extraction all work without a Gemini key. You only need to paste your own Gemini API key in Settings if you want to use AI Vibe Extraction.',
+    a: 'No—it is 100% optional. True Shuffle, Offline Playlist Chunks, Weekly Rotation, Library Search, and Contributor Extraction all work without any Gemini key. You only need to paste your own Gemini API key in Settings if you want to generate mood playlists with "AI Vibe Extraction".',
   },
   {
-    q: 'Can I install magikOlist as an app on my phone or computer?',
-    a: 'Yes! magikOlist is a Progressive Web App (PWA). On Chrome, Edge, or Android, click the Install icon in the address bar; on iOS Safari, tap Share → Add to Home Screen. You can also tap In-car view in the top bar for a high-contrast, big-button driving screen.',
+    q: 'Can I install magikOlist as an app on my phone or PC?',
+    a: 'Yes! magikOlist is an installable Progressive Web App (PWA). On Chrome, Edge, or Android, click the Install icon in the address bar; on iOS Safari, tap Share → Add to Home Screen. You can also click "In-car view" in the top bar for a high-contrast, big-button driving screen.',
   },
 ];
 
@@ -91,7 +102,7 @@ export function FaqModal({ isOpen, onClose }) {
                 How magik<span class="text-amber-500">O</span>list works & FAQ
               </h3>
               <p class="text-xs text-ivory-400 font-sans">
-                Quick guide to every feature and how your data is handled
+                Deployed as-is from GitHub · Full feature & privacy guide
               </p>
             </div>
           </div>
@@ -103,6 +114,21 @@ export function FaqModal({ isOpen, onClose }) {
           >
             ✕
           </button>
+        </div>
+
+        {/* Open-Verification Banner */}
+        <div class="px-6 py-2.5 bg-phosphor-950/30 border-b border-obsidian-800 flex flex-wrap items-center justify-between gap-2 text-xs flex-shrink-0">
+          <span class="text-ivory-300 font-sans">
+            <strong class="text-phosphor-400">100% Verifiable:</strong> This live app is deployed as-is directly from GitHub.
+          </span>
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+            class="text-amber-400 hover:text-amber-300 font-mono underline whitespace-nowrap"
+          >
+            github.com/WillikinsM/magikOlist
+          </a>
         </div>
 
         {/* Scrollable Accordion List */}
@@ -128,9 +154,21 @@ export function FaqModal({ isOpen, onClose }) {
                   </span>
                 </button>
                 {isExpanded && (
-                  <p class="pb-3 pr-6 text-xs text-ivory-300 leading-relaxed font-sans cockpit-status-in">
-                    {item.a}
-                  </p>
+                  <div class="pb-3 pr-6 space-y-2 cockpit-status-in">
+                    <p class="text-xs text-ivory-300 leading-relaxed font-sans">
+                      {item.a}
+                    </p>
+                    {item.link && (
+                      <a
+                        href={item.link.href}
+                        target="_blank"
+                        rel="noreferrer"
+                        class="inline-block text-xs font-mono text-amber-400 hover:text-amber-300 underline"
+                      >
+                        {item.link.label}
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -139,9 +177,14 @@ export function FaqModal({ isOpen, onClose }) {
 
         {/* Footer */}
         <div class="px-6 py-3.5 border-t border-obsidian-800 bg-obsidian-950/60 flex items-center justify-between gap-3 text-xs flex-shrink-0">
-          <span class="text-ivory-400 font-sans">
-            Need self-hosting setup steps? Check the README on GitHub.
-          </span>
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+            class="text-ivory-300 hover:text-amber-400 font-sans underline"
+          >
+            View full source code & self-host tutorial on GitHub
+          </a>
           <button
             type="button"
             onClick={onClose}

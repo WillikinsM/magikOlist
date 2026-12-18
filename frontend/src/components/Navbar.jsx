@@ -87,7 +87,7 @@ export function Navbar({ onToggleCarMode, isConnected, cloudSyncEnabled, onOpenP
             class="tactile-btn flex items-center justify-center space-x-1 px-2.5 sm:px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg bg-obsidian-900 hover:bg-obsidian-800 border border-obsidian-700 text-xs text-ivory-300 hover:text-ivory-100 transition-colors cursor-pointer whitespace-nowrap"
           >
             <span class="font-mono font-bold text-amber-500">?</span>
-            <span class="hidden md:inline">FAQ</span>
+            <span class="hidden sm:inline">FAQ</span>
           </button>
 
           {/* GitHub Repository Link */}
