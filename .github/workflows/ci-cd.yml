@@ -68,6 +68,7 @@ jobs:
 
   deploy:
     name: Deploy to Self-Hosted Server
+    environment: production
     needs: [backend-tests, frontend-build, container-build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
