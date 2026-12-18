@@ -17,7 +17,7 @@ RUN npm run build
 # -------------------------------------------------------------
 # Stage 2: Production Python Backend Runtime
 # -------------------------------------------------------------
-FROM python:3.11-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 # Security: Install minimal OS security updates and drop privileges
 RUN apt-get update && apt-get upgrade -y && \
