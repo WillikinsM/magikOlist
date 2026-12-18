@@ -19,10 +19,10 @@ jobs:
     name: Backend Tests (Python 3.11)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: "pip"
@@ -38,18 +38,18 @@ jobs:
         run: pip-audit -r requirements.txt
 
   frontend-build:
-    name: Frontend Build (Node 20)
+    name: Frontend Build (Node 24)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Set up Node 20
-        uses: actions/setup-node@v4
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Install dependencies
         run: npm install
@@ -61,7 +61,7 @@ jobs:
     name: Container Build (Containerfile)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify multi-stage Containerfile build
         run: docker build -f Containerfile -t magikolist:ci .
@@ -69,7 +69,7 @@ jobs:
   deploy:
     name: Deploy to Self-Hosted Server
     needs: [backend-tests, frontend-build, container-build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Check if deployment secrets are configured
@@ -82,7 +82,9 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping deploy: DEPLOY_HOST / DEPLOY_SSH_KEY secrets not configured."
+            echo "Skipping deploy: ensure both DEPLOY_HOST and DEPLOY_SSH_KEY are added under Repository secrets."
+            [ -z "$DEPLOY_HOST" ] && echo "  - Missing: DEPLOY_HOST"
+            [ -z "$DEPLOY_SSH_KEY" ] && echo "  - Missing: DEPLOY_SSH_KEY"
           fi
 
       - name: Deploy via SSH & restart Podman Quadlet
