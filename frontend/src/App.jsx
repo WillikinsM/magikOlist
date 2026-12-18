@@ -6,6 +6,7 @@ import { LibraryExplorer } from './components/LibraryExplorer';
 import { SettingsPanel } from './components/SettingsPanel';
 import { CarModeView } from './components/CarModeView';
 import { PrivacyModal } from './components/PrivacyModal';
+import { FaqModal } from './components/FaqModal';
 import { api } from './utils/api';
 import { getLocalItem, setLocalItem } from './utils/storage';
 
@@ -17,6 +18,7 @@ export function App() {
   const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
   const [notification, setNotification] = useState(null);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
+  const [isFaqModalOpen, setIsFaqModalOpen] = useState(false);
   const [connectRequestTick, setConnectRequestTick] = useState(0);
 
   const requestConnect = () => {
@@ -114,6 +116,7 @@ export function App() {
         isConnected={isConnected}
         cloudSyncEnabled={cloudSyncEnabled}
         onOpenPrivacyModal={() => setIsPrivacyModalOpen(true)}
+        onOpenFaqModal={() => setIsFaqModalOpen(true)}
         onConnectClick={requestConnect}
       />
 
@@ -179,6 +182,12 @@ export function App() {
         isOpen={isPrivacyModalOpen}
         onClose={() => setIsPrivacyModalOpen(false)}
         onDataCleared={() => initApp()}
+      />
+
+      {/* Feature Guide & FAQ Modal */}
+      <FaqModal
+        isOpen={isFaqModalOpen}
+        onClose={() => setIsFaqModalOpen(false)}
       />
 
       {/* Clean Footer */}

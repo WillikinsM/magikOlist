@@ -1,4 +1,4 @@
-export function Navbar({ onToggleCarMode, isConnected, cloudSyncEnabled, onOpenPrivacyModal, onConnectClick }) {
+export function Navbar({ onToggleCarMode, isConnected, cloudSyncEnabled, onOpenPrivacyModal, onOpenFaqModal, onConnectClick }) {
   return (
     <header class="border-b border-obsidian-700 bg-obsidian-950/90 backdrop-blur-md sticky top-0 z-30 px-3 sm:px-4 py-2.5 sm:py-3">
       <div class="max-w-6xl mx-auto flex items-center justify-between gap-2">
@@ -76,6 +76,18 @@ export function Navbar({ onToggleCarMode, isConnected, cloudSyncEnabled, onOpenP
             <span class="text-amber-500">◉</span>
             <span class="sm:hidden">In-Car</span>
             <span class="hidden sm:inline">In-car view</span>
+          </button>
+
+          {/* FAQ / How it works button */}
+          <button
+            type="button"
+            onClick={onOpenFaqModal}
+            aria-label="Open FAQ and feature guide"
+            title="How magikOlist works & FAQ"
+            class="tactile-btn flex items-center justify-center space-x-1 px-2.5 sm:px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg bg-obsidian-900 hover:bg-obsidian-800 border border-obsidian-700 text-xs text-ivory-300 hover:text-ivory-100 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span class="font-mono font-bold text-amber-500">?</span>
+            <span class="hidden md:inline">FAQ</span>
           </button>
 
           {/* GitHub Repository Link */}

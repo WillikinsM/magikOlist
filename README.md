@@ -2,6 +2,8 @@
 
 > **YouTube Music True-Shuffle, Offline Playlist Chunker for Simple Devices, Collaborative Contributor Extractor & Zero-Knowledge Playlist Manager.**
 
+![magikOlist Desktop Cockpit](docs/screenshots/desktop-cockpit.png)
+
 magikOlist solves the practical frustrations of managing large YouTube Music playlists:
 
 1. **Unbiased True Shuffle with Live Progress & Quota Guard**: Replaces YouTube Music's repetitive recommendation bias with a cryptographically uniform Fisher-Yates shuffle—either **in-place** or as a **separate copy** (with an optional custom name or short `<Original> (Shuffled)` default)—complete with a live track-by-track progress bar, ETA, and YouTube API daily quota estimator.
