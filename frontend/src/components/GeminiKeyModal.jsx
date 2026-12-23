@@ -131,19 +131,6 @@ export function GeminiKeyModal({ isOpen, onClose }) {
               </li>
             </ul>
           </div>
-
-          <p class="text-ivory-400 font-sans">
-            Want to verify how your key is handled? This site runs the exact code published at{' '}
-            <a
-              href="https://github.com/WillikinsM/magikOlist"
-              target="_blank"
-              rel="noreferrer"
-              class="text-amber-400 hover:text-amber-300 underline font-mono"
-            >
-              github.com/WillikinsM/magikOlist
-            </a>
-            .
-          </p>
         </div>
 
         {/* Footer */}

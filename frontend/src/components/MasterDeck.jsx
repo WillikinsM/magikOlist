@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api } from '../utils/api';
 import { Tooltip } from './Tooltip';
-import { getLocalItem, setLocalItem } from '../utils/storage';
+import { getLocalItem, setLocalItem, removeLocalItem } from '../utils/storage';
 
 export function MasterDeck({
   playlist,
@@ -16,7 +16,9 @@ export function MasterDeck({
   const [inputUrl, setInputUrl] = useState('');
   const [isShuffling, setIsShuffling] = useState(false);
   const [mode, setMode] = useState('in_place');
+  const [shuffleScope, setShuffleScope] = useState('top150');
   const [copyName, setCopyName] = useState('');
+  const [seenCount, setSeenCount] = useState(0);
   const [statusMessage, setStatusMessage] = useState(null);
 
   // In-deck Device OAuth state
@@ -222,20 +224,64 @@ export function MasterDeck({
     }, interval * 1000);
   };
 
+  useEffect(() => {
+    if (!playlist?.playlist_id) {
+      setSeenCount(0);
+      return;
+    }
+    (async () => {
+      const seen = await getLocalItem(`shuffle_seen_${playlist.playlist_id}`);
+      setSeenCount(Array.isArray(seen) ? seen.length : 0);
+    })();
+  }, [playlist?.playlist_id]);
+
+  const handleResetCycle = async () => {
+    if (!playlist?.playlist_id) return;
+    await removeLocalItem(`shuffle_seen_${playlist.playlist_id}`);
+    setSeenCount(0);
+    setStatusMessage({
+      type: 'success',
+      text: 'Rotation cycle reset — all tracks are marked fresh again.',
+    });
+  };
+
+  const isLargePlaylist = (playlist?.track_count || playlist?.tracks?.length || 0) > 180;
+  const effectiveMaxMoves = isLargePlaylist && shuffleScope === 'top150' ? 150 : null;
+
   const handleShuffle = async () => {
     if (!playlist?.playlist_id) return;
     setIsShuffling(true);
     setStatusMessage(null);
-    startProgressPolling(playlist.playlist_id, playlist.tracks?.length || playlist.track_count);
+    const totalCount = playlist.tracks?.length || playlist.track_count || 0;
+    const targetCount = effectiveMaxMoves ? Math.min(effectiveMaxMoves, totalCount) : totalCount;
+    startProgressPolling(playlist.playlist_id, targetCount);
     try {
-      const res = await api.executeShuffle(playlist.playlist_id, mode, playlist.tracks, playlist.title, copyName);
+      const seenKey = `shuffle_seen_${playlist.playlist_id}`;
+      const seenIds = effectiveMaxMoves ? ((await getLocalItem(seenKey)) || []) : null;
+      const res = await api.executeShuffle(
+        playlist.playlist_id,
+        mode,
+        playlist.tracks,
+        playlist.title,
+        copyName,
+        effectiveMaxMoves,
+        Array.isArray(seenIds) ? seenIds : null
+      );
+      if (effectiveMaxMoves && Array.isArray(res.moved_video_ids) && res.moved_video_ids.length > 0) {
+        const merged = Array.from(new Set([...(Array.isArray(seenIds) ? seenIds : []), ...res.moved_video_ids]));
+        const nextSeen = merged.length >= totalCount ? res.moved_video_ids : merged;
+        await setLocalItem(seenKey, nextSeen);
+        setSeenCount(nextSeen.length);
+      }
       const finalName = copyName.trim() || `${playlist.title} (Shuffled)`;
       setStatusMessage({
         type: 'success',
         text:
           mode === 'mirror'
             ? `Created shuffled copy "${finalName}" with ${res.track_count?.toLocaleString()} tracks.`
-            : `True shuffle applied across ${res.track_count?.toLocaleString()} tracks.`,
+            : effectiveMaxMoves
+              ? `Pulled ${res.track_count?.toLocaleString()} fresh random tracks (from all ${totalCount.toLocaleString()}) to the top of your playlist.`
+              : `True shuffle applied across ${res.track_count?.toLocaleString()} tracks.`,
       });
       if (mode === 'mirror') {
         setCopyName('');
@@ -502,7 +548,15 @@ export function MasterDeck({
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
                 </svg>
-                <span>{mode === 'mirror' ? 'Create shuffled copy' : 'Shuffle playlist in-place'}</span>
+                <span>
+                  {mode === 'mirror'
+                    ? effectiveMaxMoves
+                      ? 'Create 150-track shuffled copy'
+                      : 'Create shuffled copy'
+                    : effectiveMaxMoves
+                      ? 'Shuffle top 150 to front'
+                      : 'Shuffle playlist in-place'}
+                </span>
               </>
             )}
           </button>
@@ -541,14 +595,65 @@ export function MasterDeck({
                 class="w-full sm:w-52 px-3 py-2 sm:py-1.5 min-h-[44px] sm:min-h-[34px] text-xs rounded-lg bg-obsidian-950 border border-obsidian-700 text-ivory-200 placeholder-ivory-500 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
               />
             )}
+            {isLargePlaylist && (
+              <div class="flex items-center space-x-2 pl-2 border-l border-obsidian-700">
+                <label class="flex items-center space-x-1.5 cursor-pointer" title="Picks 150 fresh tracks from across your entire playlist (fits Google's 10,000/day free API quota)">
+                  <input
+                    type="radio"
+                    name="shuffle_scope"
+                    value="top150"
+                    checked={shuffleScope === 'top150'}
+                    onChange={() => setShuffleScope('top150')}
+                    class="text-amber-500 focus:ring-amber-500"
+                  />
+                  <span class="text-amber-400 font-medium">Top 150 fresh</span>
+                </label>
+                <label class="flex items-center space-x-1.5 cursor-pointer" title="Writes every track (requires Google Cloud quota > 10,000 units/day for >200 tracks)">
+                  <input
+                    type="radio"
+                    name="shuffle_scope"
+                    value="full"
+                    checked={shuffleScope === 'full'}
+                    onChange={() => setShuffleScope('full')}
+                    class="text-amber-500 focus:ring-amber-500"
+                  />
+                  <span>Full ({playlist.track_count?.toLocaleString()})</span>
+                </label>
+              </div>
+            )}
             <Tooltip
               title="True Shuffle vs Native Algorithm"
-              text="Unlike YouTube's recommendation algorithm which favors recent plays and repeats the same 40 tracks, True Shuffle implements Fisher-Yates randomization. Every song in your library has a mathematically equal probability of being played."
+              text="Unlike YouTube's recommendation algorithm which favors recent plays and repeats the same 40 tracks, True Shuffle implements Fisher-Yates randomization across your entire playlist. For large playlists (>180 tracks), Top 150 fresh pulls 150 unplayed random songs straight to the top while staying inside Google's free daily API quota."
             />
           </div>
         </div>
 
       </div>
+
+      {/* Rotation Cycle Progress Strip for Large Playlists (>180 tracks) */}
+      {isLargePlaylist && effectiveMaxMoves && !isShuffling && (
+        <div class="px-5 sm:px-6 py-2.5 bg-obsidian-950/70 border-t border-obsidian-800 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-ivory-300">
+            <span class="text-amber-400 font-semibold">Rotation cycle:</span>
+            <span>
+              {Math.min(seenCount, playlist.track_count || 0).toLocaleString()} / {(playlist.track_count || 0).toLocaleString()} rotated
+            </span>
+            <span class="text-obsidian-600">·</span>
+            <span class="text-phosphor-400">
+              {Math.max(0, (playlist.track_count || 0) - seenCount).toLocaleString()} fresh left
+            </span>
+          </div>
+          {seenCount > 0 && (
+            <button
+              type="button"
+              onClick={handleResetCycle}
+              class="text-xs text-ivory-400 hover:text-amber-400 underline transition-colors"
+            >
+              Reset cycle
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Live Shuffle Telemetry Progress Bar */}
       {isShuffling && shuffleProgress && (

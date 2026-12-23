@@ -108,6 +108,8 @@ class ShuffleRequest(BaseModel):
     persist_to_server: bool = False
     playlist_title: str | None = None
     tracks: list[Track] | None = None
+    max_moves: int | None = Field(default=None, ge=10, le=5000)
+    seen_video_ids: list[str] | None = None
 
 
 class PartitionRequest(BaseModel):
@@ -152,3 +154,4 @@ class UserProfileSettings(BaseModel):
     target_playlist_id: str | None = None
     rotation_day: str = "sun"
     rotation_time: str = "03:00"
+    automation_mode: Literal["in_place_top150", "offline_playlist"] = "in_place_top150"

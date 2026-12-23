@@ -52,6 +52,21 @@ export async function setLocalItem(key, value) {
   }
 }
 
+export async function removeLocalItem(key) {
+  try {
+    const db = await openDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.delete(key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e) {
+    localStorage.removeItem(`magikolist_${key}`);
+  }
+}
+
 export async function clearAllLocalData() {
   try {
     const db = await openDatabase();

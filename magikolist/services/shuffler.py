@@ -103,25 +103,34 @@ class ShuffleService:
         oauth_token: dict | str | None = None,
         progress_callback=None,
         persist_to_server: bool = False,
+        max_moves: int | None = None,
+        seen_video_ids: list[str] | None = None,
     ) -> tuple[list[Track], str | None]:
         """
-        Executes true shuffle:
-        1. Takes safety backup of current order.
-        2. Applies Fisher-Yates shuffle.
-        3. Applies changes to YouTube (in-place or creates mirror playlist).
-        Returns: (shuffled_tracks, mirror_playlist_id_if_created)
+        Executes unbiased Fisher-Yates true shuffle:
+        - When `max_moves` is set (e.g. 150 on a 1,200+ playlist), picks fresh unplayed
+          tracks uniformly from across the entire library and moves/copies those top N tracks
+          so daily YouTube Data API v3 quota is never exceeded.
+        Returns: (affected_tracks, mirror_playlist_id_if_created)
         """
-        # Step 1: Shuffle (zero-knowledge: no server-side snapshot written unless 24/7 persistence is enabled)
-        shuffled = self.strategy.shuffle(tracks)
+        if seen_video_ids and max_moves and max_moves < len(tracks):
+            seen_set = set(seen_video_ids)
+            unplayed = [t for t in tracks if t.video_id not in seen_set]
+            already_seen = [t for t in tracks if t.video_id in seen_set]
+            shuffled = self.strategy.shuffle(unplayed) + self.strategy.shuffle(already_seen)
+        else:
+            shuffled = self.strategy.shuffle(tracks)
+
+        effective_count = min(max_moves, len(shuffled)) if max_moves else len(shuffled)
+        target_slice = shuffled[:effective_count]
 
         created_mirror_id = None
         try:
             if mode == "mirror":
-                # Create a fresh shuffled clone playlist
                 title = mirror_title or f"{playlist_title} (Shuffled)"
-                desc = f"Magikolist True Shuffle mirror of {playlist_title} ({len(tracks)} songs)"
-                video_ids = [t.video_id for t in shuffled]
-                track_titles = [t.title for t in shuffled]
+                desc = f"magikOlist True Shuffle copy of {playlist_title} ({len(target_slice)} tracks)"
+                video_ids = [t.video_id for t in target_slice]
+                track_titles = [t.title for t in target_slice]
                 created_mirror_id = YouTubeMusicAdapter.create_playlist_with_tracks(
                     title=title,
                     description=desc,
@@ -131,19 +140,17 @@ class ShuffleService:
                     track_titles=track_titles,
                 )
             else:
-                # In-place reorder
                 YouTubeMusicAdapter.reorder_playlist_in_place(
                     playlist_id=playlist_id,
-                    desired_track_order=shuffled,
+                    desired_track_order=target_slice,
                     oauth_credentials=oauth_token,
                     progress_callback=progress_callback,
                 )
 
-            # Update cached tracks in DB only if user enabled 24/7 server persistence
             if persist_to_server:
                 self.track_repo.save_tracks(playlist_id, shuffled)
             SHUFFLES_TOTAL.labels(status="success", mode=mode).inc()
-            return shuffled, created_mirror_id
+            return target_slice, created_mirror_id
 
         except Exception as e:
             SHUFFLES_TOTAL.labels(status="error", mode=mode).inc()

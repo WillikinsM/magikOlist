@@ -63,13 +63,23 @@ export const api = {
   getPlaylist: (playlist_id) => apiRequest(`/api/playlists/${playlist_id}`),
 
   // Shuffle
-  executeShuffle: async (playlist_id, mode = 'in_place', tracks = null, playlist_title = null, mirror_title = null) => {
+  executeShuffle: async (
+    playlist_id,
+    mode = 'in_place',
+    tracks = null,
+    playlist_title = null,
+    mirror_title = null,
+    max_moves = null,
+    seen_video_ids = null
+  ) => {
     const cloudEnabled = Boolean(await getLocalItem('cloud_automation_enabled'));
     return apiRequest('/api/shuffle', 'POST', {
       playlist_id,
       mode,
       persist_to_server: cloudEnabled,
       ...(mirror_title?.trim() ? { mirror_title: mirror_title.trim() } : {}),
+      ...(max_moves ? { max_moves } : {}),
+      ...(seen_video_ids && seen_video_ids.length ? { seen_video_ids } : {}),
       ...(tracks ? { tracks, playlist_title } : {}),
     });
   },

@@ -36,6 +36,7 @@ class SaveSettingsRequest(BaseModel):
     oauth_token: dict | None = None
     rotation_day: str = "sun"
     rotation_time: str = "03:00"
+    automation_mode: str = "in_place_top150"
 
 
 @router.post("/device/code", response_model=DeviceCodeResponse)
@@ -75,6 +76,7 @@ def get_user_profile(user_id: str = "default", repo: IUserProfileRepository = De
 @router.post("/profile")
 def save_user_profile(req: SaveSettingsRequest, repo: IUserProfileRepository = Depends(get_profile_repo)):
     """Saves user profile settings with optional AES-256 encrypted BYOK keys for cloud sync."""
+    valid_mode = req.automation_mode if req.automation_mode in ("in_place_top150", "offline_playlist") else "in_place_top150"
     profile = UserProfileSettings(
         user_id=req.user_id,
         enable_cloud_automation=req.enable_cloud_automation,
@@ -82,6 +84,7 @@ def save_user_profile(req: SaveSettingsRequest, repo: IUserProfileRepository = D
         target_playlist_id=req.target_playlist_id,
         rotation_day=req.rotation_day,
         rotation_time=req.rotation_time,
+        automation_mode=valid_mode,  # type: ignore[arg-type]
     )
 
     encrypted_oauth = None

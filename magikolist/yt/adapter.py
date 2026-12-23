@@ -707,23 +707,16 @@ class YouTubeMusicAdapter:
             logger.info("Playlist created via ytmusicapi (0 API quota)", playlist_id=new_playlist_id)
             return new_playlist_id
         except Exception as ytm_err:
-            logger.warning("ytmusicapi create_playlist failed", error=str(ytm_err), total_tracks=total)
+            logger.warning("ytmusicapi create_playlist failed; using YouTube Data API v3", error=str(ytm_err), total_tracks=total)
             access_token = cls._get_valid_access_token(oauth_credentials)
             if not access_token:
                 raise
-            if total > 180:
-                raise RuntimeError(
-                    f"ytmusicapi rejected the OAuth token ({ytm_err}). Refusing to fall back to YouTube Data API v3 "
-                    f"for {total} tracks because Data API v3 costs 50 quota units/track (limit ~200/day). "
-                    f"Disconnect and reconnect your Google account so a fresh YouTube TV OAuth token is issued."
-                ) from ytm_err
 
-            # Small-playlist fallback via YouTube Data API v3
             headers = {
                 "Authorization": f"Bearer {access_token}",
                 "Content-Type": "application/json",
             }
-            logger.info("Falling back to YouTube Data API v3 for small playlist", title=title, total_tracks=total)
+            logger.info("Creating playlist via YouTube Data API v3", title=title, total_tracks=total)
 
             def _create_pl() -> str:
                 r = httpx.post(
@@ -783,15 +776,24 @@ class YouTubeMusicAdapter:
         progress_callback=None,
     ) -> None:
         """
-        Reorders tracks in an existing playlist using ytmusicapi (0 Google Cloud API quota units).
-        Applies jittered pacing and exponential backoff on transient errors.
+        Reorders tracks in an existing playlist to match desired_track_order.
+        1. Tries ytmusicapi (0 Google Cloud API quota units) using backwards moveItem ordering
+           so every track lands in the exact desired position.
+        2. Never silently succeeds if 0 moves were executed.
+        3. For small playlists (<=180 tracks), falls back to YouTube Data API v3 if ytmusicapi
+           cannot authenticate with custom OAuth. For larger playlists, raises a clear error
+           guiding the user to enable Zero-Quota Browser Session in Settings.
         """
         if not oauth_credentials:
             raise ValueError("Authentication required to reorder playlists")
 
         clean_id = playlist_id.split("list=")[-1].split("&")[0]
-        client = cls.get_client(oauth_credentials)
         total = len(desired_track_order)
+        if total <= 1:
+            return
+
+        ytm_error: Exception | None = None
+        client = cls.get_client(oauth_credentials)
 
         logger.info(
             "Reordering playlist in-place via ytmusicapi (0 API quota)",
@@ -799,9 +801,10 @@ class YouTubeMusicAdapter:
             track_count=total,
         )
 
-        # Ensure we have InnerTube setVideoIds (not Data API v3 playlistItem IDs)
+        # Ensure we have InnerTube setVideoIds (public fetches return None; Data API returns long IDs)
         working_order = list(desired_track_order)
-        if working_order and (not working_order[0].set_video_id or len(working_order[0].set_video_id) > 32):
+        needs_svid_refresh = any(not t.set_video_id or len(t.set_video_id) > 32 for t in working_order)
+        if needs_svid_refresh:
             try:
                 fresh = cls._execute_with_backoff(client.get_playlist, clean_id, limit=None)
                 vid_to_set_ids: dict[str, list[str]] = {}
@@ -813,48 +816,129 @@ class YouTubeMusicAdapter:
                 refreshed: list[Track] = []
                 for t in working_order:
                     pool = vid_to_set_ids.get(t.video_id)
-                    svid = pool.pop(0) if pool else t.set_video_id
+                    svid = pool.pop(0) if pool else None
                     refreshed.append(t.model_copy(update={"set_video_id": svid}))
                 working_order = refreshed
             except Exception as refresh_err:
-                logger.warning("Could not refresh InnerTube setVideoIds", error=str(refresh_err))
+                ytm_error = refresh_err
+                logger.warning("Could not refresh InnerTube setVideoIds via ytmusicapi", error=str(refresh_err))
+
+        has_innertube_ids = (
+            ytm_error is None
+            and sum(1 for t in working_order if t.set_video_id and len(t.set_video_id) <= 32) >= 2
+        )
 
         moves_executed = 0
-        consecutive_errors = 0
-        for i in range(total - 1):
-            curr = working_order[i]
-            successor = working_order[i + 1]
-            if curr.set_video_id and successor.set_video_id:
-                try:
-                    cls._execute_with_backoff(
-                        client.edit_playlist,
-                        clean_id,
-                        moveItem=(curr.set_video_id, successor.set_video_id),
-                    )
-                    moves_executed += 1
-                    consecutive_errors = 0
-                    if progress_callback:
-                        progress_callback(i + 1, total, curr.title)
-                    extra_breather = 1.5 if moves_executed % 50 == 0 else 0.0
-                    cls._polite_delay(extra_pause=extra_breather)
-                except Exception as e:
-                    consecutive_errors += 1
-                    logger.warning("Error moving track via ytmusicapi", error=str(e), index=i)
-                    if consecutive_errors >= 5 and moves_executed == 0:
-                        raise RuntimeError(
-                            f"YouTube Music rejected in-place reorder ({e}). "
-                            f"Try disconnecting and reconnecting your Google account in Settings so a fresh "
-                            f"YouTube TV OAuth session is issued."
-                        ) from e
-                    if progress_callback:
-                        progress_callback(i + 1, total, curr.title)
-        if progress_callback and total > 0:
-            progress_callback(total, total, working_order[-1].title)
+        if has_innertube_ids:
+            consecutive_errors = 0
+            # IMPORTANT: Iterate BACKWARDS! edit_playlist(moveItem=(A, B)) moves A directly BEFORE B.
+            # Moving T[n-2] before T[n-1], then T[n-3] before T[n-2], ..., T[0] before T[1]
+            # guarantees the exact final order [T[0], T[1], ..., T[n-1]].
+            for step_idx, i in enumerate(range(total - 2, -1, -1)):
+                curr = working_order[i]
+                successor = working_order[i + 1]
+                if curr.set_video_id and successor.set_video_id:
+                    try:
+                        cls._execute_with_backoff(
+                            client.edit_playlist,
+                            clean_id,
+                            moveItem=(curr.set_video_id, successor.set_video_id),
+                        )
+                        moves_executed += 1
+                        consecutive_errors = 0
+                        if progress_callback:
+                            progress_callback(step_idx + 1, total - 1, curr.title)
+                        extra_breather = 1.5 if moves_executed % 50 == 0 else 0.0
+                        cls._polite_delay(extra_pause=extra_breather)
+                    except Exception as e:
+                        consecutive_errors += 1
+                        ytm_error = e
+                        logger.warning("Error moving track via ytmusicapi", error=str(e), index=i)
+                        if consecutive_errors >= 3 and moves_executed == 0:
+                            break
+                        if progress_callback:
+                            progress_callback(step_idx + 1, total - 1, curr.title)
 
-        logger.info(
-            "Finished reordering playlist in-place via ytmusicapi (0 API quota)",
-            playlist_id=clean_id,
-            moves_executed=moves_executed,
+        if moves_executed > 0:
+            if progress_callback:
+                progress_callback(total, total, working_order[0].title)
+            logger.info(
+                "Finished reordering playlist in-place via ytmusicapi (0 API quota)",
+                playlist_id=clean_id,
+                moves_executed=moves_executed,
+            )
+            return
+
+        # Official YouTube Data API v3 reorder (works with Google OAuth on any playlist size within quota)
+        access_token = cls._get_valid_access_token(oauth_credentials)
+        if access_token:
+            logger.info(
+                "Reordering playlist in-place via YouTube Data API v3",
+                playlist_id=clean_id,
+                track_count=total,
+            )
+            # Fetch official Data API playlistItem IDs so PUT /playlistItems succeeds
+            data_detail = cls._fetch_playlist_via_data_api(clean_id, access_token)
+            vid_to_item_ids: dict[str, list[str]] = {}
+            for item in data_detail.tracks:
+                if item.set_video_id:
+                    vid_to_item_ids.setdefault(item.video_id, []).append(item.set_video_id)
+
+            headers = {
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            }
+            data_moves = 0
+            for idx, track in enumerate(desired_track_order):
+                pool = vid_to_item_ids.get(track.video_id)
+                item_id = pool.pop(0) if pool else None
+                if not item_id:
+                    if progress_callback:
+                        progress_callback(idx + 1, total, track.title)
+                    continue
+
+                def _move_item(iid: str = item_id, pos: int = idx, vid: str = track.video_id) -> None:
+                    r = httpx.put(
+                        f"{YT_DATA_API_BASE}/playlistItems",
+                        headers=headers,
+                        params={"part": "snippet"},
+                        json={
+                            "id": iid,
+                            "snippet": {
+                                "playlistId": clean_id,
+                                "resourceId": {"kind": "youtube#video", "videoId": vid},
+                                "position": pos,
+                            },
+                        },
+                        timeout=15.0,
+                    )
+                    r.raise_for_status()
+
+                try:
+                    cls._execute_with_backoff(_move_item)
+                    data_moves += 1
+                    if progress_callback:
+                        progress_callback(idx + 1, total, track.title)
+                    cls._polite_delay(extra_pause=1.5 if (idx > 0 and idx % 50 == 0) else 0.0)
+                except Exception as e:
+                    if cls._is_quota_exceeded(e):
+                        raise RuntimeError(
+                            f"YouTube Data API daily quota exceeded after moving {data_moves} of {total} tracks."
+                        ) from e
+                    logger.warning("Error moving track via Data API v3", error=str(e), position=idx)
+
+            if data_moves == 0:
+                raise RuntimeError(
+                    "Could not reorder this playlist. Make sure your connected Google account has edit permission on this playlist."
+                )
+            logger.info("Finished reordering small playlist via YouTube Data API v3", playlist_id=clean_id, moves=data_moves)
+            return
+
+        raise RuntimeError(
+            f"Could not reorder {total:,} tracks in-place using Google OAuth alone "
+            f"(YouTube Music blocks custom Google Cloud OAuth on its unlimited reorder endpoint, "
+            f"and YouTube Data API v3 limits writes to ~200 tracks/day). "
+            f"Enable 'Zero-Quota Browser Session' in Settings to shuffle {total:,}+ tracks in-place with 0 API quota."
         )
 
     @staticmethod

@@ -288,6 +288,11 @@ class SQLiteUserProfileRepository(IUserProfileRepository):
                 target_playlist_id=row["target_playlist_id"],
                 rotation_day=row["rotation_day"] or "sun",
                 rotation_time=row["rotation_time"] or "03:00",
+                automation_mode=(
+                    row["automation_mode"]
+                    if "automation_mode" in row.keys() and row["automation_mode"] in ("in_place_top150", "offline_playlist")
+                    else "in_place_top150"
+                ),
             )
 
     def save_profile(
@@ -303,8 +308,8 @@ class SQLiteUserProfileRepository(IUserProfileRepository):
                     INSERT INTO user_profiles (
                         user_id, enable_cloud_automation, encrypted_oauth_token,
                         encrypted_gemini_key, preferred_block_size, target_playlist_id,
-                        rotation_day, rotation_time, updated_at
-                    ) VALUES (?, 0, NULL, NULL, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        rotation_day, rotation_time, automation_mode, updated_at
+                    ) VALUES (?, 0, NULL, NULL, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     ON CONFLICT(user_id) DO UPDATE SET
                         enable_cloud_automation=0,
                         encrypted_oauth_token=NULL,
@@ -313,6 +318,7 @@ class SQLiteUserProfileRepository(IUserProfileRepository):
                         target_playlist_id=excluded.target_playlist_id,
                         rotation_day=excluded.rotation_day,
                         rotation_time=excluded.rotation_time,
+                        automation_mode=excluded.automation_mode,
                         updated_at=CURRENT_TIMESTAMP
                     """,
                     (
@@ -321,10 +327,12 @@ class SQLiteUserProfileRepository(IUserProfileRepository):
                         profile.target_playlist_id,
                         profile.rotation_day,
                         profile.rotation_time,
+                        profile.automation_mode,
                     ),
                 )
                 conn.execute("DELETE FROM tracks")
                 conn.execute("DELETE FROM playlists")
+                conn.execute("DELETE FROM car_rotation_history")
                 return
 
             conn.execute(
@@ -332,8 +340,8 @@ class SQLiteUserProfileRepository(IUserProfileRepository):
                 INSERT INTO user_profiles (
                     user_id, enable_cloud_automation, encrypted_oauth_token,
                     encrypted_gemini_key, preferred_block_size, target_playlist_id,
-                    rotation_day, rotation_time, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    rotation_day, rotation_time, automation_mode, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(user_id) DO UPDATE SET
                     enable_cloud_automation=excluded.enable_cloud_automation,
                     encrypted_oauth_token=COALESCE(excluded.encrypted_oauth_token, user_profiles.encrypted_oauth_token),
@@ -342,6 +350,7 @@ class SQLiteUserProfileRepository(IUserProfileRepository):
                     target_playlist_id=excluded.target_playlist_id,
                     rotation_day=excluded.rotation_day,
                     rotation_time=excluded.rotation_time,
+                    automation_mode=excluded.automation_mode,
                     updated_at=CURRENT_TIMESTAMP
                 """,
                 (
@@ -353,6 +362,7 @@ class SQLiteUserProfileRepository(IUserProfileRepository):
                     profile.target_playlist_id,
                     profile.rotation_day,
                     profile.rotation_time,
+                    profile.automation_mode,
                 ),
             )
 

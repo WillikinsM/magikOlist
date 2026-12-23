@@ -124,6 +124,21 @@ Click **Zero data on server** (or **24/7 vault active**) in the top bar at any t
 
 ---
 
+## YouTube Data API Quota & Large Playlists
+
+magikOlist uses the official **YouTube Data API v3** for authenticated writes (reordering tracks and creating playlists) so users only need a standard 1-click Google OAuth login—no browser cookies or DevTools workarounds.
+
+Because of Google Cloud's default API quota limits, keep these numbers in mind:
+
+- **Default Google Cloud quota**: **10,000 units/day** per Google Cloud project (resets daily at midnight Pacific Time).
+- **Cost per track write**: Moving or inserting 1 track (`playlistItems.update` / `playlistItems.insert`) costs **50 units** → **~199 track writes/day** on the default free quota.
+- **How magikOlist handles large playlists (1,000+ / 2,800+ tracks)**:
+  1. **Smart Shuffle Top 150 (Default for playlists > 180 tracks)**: Runs Fisher-Yates randomization across **all** tracks in your playlist (so songs at the bottom have the exact same chance as songs at the top), remembers which tracks were already pulled locally in `IndexedDB`, and moves **150 fresh unplayed tracks** to the top of your playlist (or into a 150-track copy). That costs **7,500 units**, fitting inside the free daily quota every day without errors.
+  2. **Offline Playlist Chunks & Weekly Rotation**: Publishing a 150-track offline chunk also fits comfortably within the daily limit (**7,550 units**).
+  3. **Want 1-shot full shuffles of 1,000+ tracks?**: As the self-hoster, you can request a free quota increase in Google Cloud Console (**APIs & Services → YouTube Data API v3 → Quotas**) and select **Full** in the Master Deck.
+
+---
+
 ## Observability & Health Endpoints
 
 - **Web Application**: `http://localhost:8080/`

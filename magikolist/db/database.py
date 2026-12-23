@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     target_playlist_id TEXT,
     rotation_day TEXT DEFAULT 'sun',
     rotation_time TEXT DEFAULT '03:00',
+    automation_mode TEXT DEFAULT 'in_place_top150',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -108,6 +109,8 @@ class DatabaseManager:
                 conn.execute("ALTER TABLE user_profiles ADD COLUMN rotation_day TEXT DEFAULT 'sun'")
             if "rotation_time" not in cols:
                 conn.execute("ALTER TABLE user_profiles ADD COLUMN rotation_time TEXT DEFAULT '03:00'")
+            if "automation_mode" not in cols:
+                conn.execute("ALTER TABLE user_profiles ADD COLUMN automation_mode TEXT DEFAULT 'in_place_top150'")
             conn.commit()
         logger.info("Initialized SQLite database with WAL mode", path=str(self.db_path))
 

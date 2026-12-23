@@ -63,6 +63,7 @@ class ShuffleResponse(BaseModel):
     mode: str
     mirror_playlist_id: str | None = None
     snapshot_id: str | None = None
+    moved_video_ids: list[str] = []
 
 
 class RollbackRequest(BaseModel):
@@ -98,7 +99,8 @@ def execute_shuffle(
     effective_mirror_title = custom_title or f"{playlist_title} (Shuffled)"
 
     clean_id = req.playlist_id.split("list=")[-1].split("&")[0]
-    progress_cb = _make_progress_callback(clean_id, len(tracks))
+    effective_total = min(req.max_moves, len(tracks)) if req.max_moves else len(tracks)
+    progress_cb = _make_progress_callback(clean_id, effective_total)
 
     try:
         shuffled_tracks, mirror_id = service.execute_shuffle(
@@ -110,12 +112,18 @@ def execute_shuffle(
             oauth_token=req.oauth_token,
             progress_callback=progress_cb,
             persist_to_server=req.persist_to_server,
+            max_moves=req.max_moves,
+            seen_video_ids=req.seen_video_ids,
         )
+        moved_ids = [t.video_id for t in shuffled_tracks]
+        if req.persist_to_server and req.max_moves and moved_ids:
+            track_repo.mark_tracks_in_rotation(clean_id, moved_ids)
         return ShuffleResponse(
             status="success",
             track_count=len(shuffled_tracks),
             mode=effective_mode,
             mirror_playlist_id=mirror_id,
+            moved_video_ids=moved_ids,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Shuffle failed: {e}")

@@ -18,8 +18,9 @@ const ROTATION_DAYS = [
 export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOpenPrivacyModal, onRequestConnect }) {
   const [geminiKey, setGeminiKey] = useState('');
   const [cloudSync, setCloudSync] = useState(false);
-  const [rotationDay, setRotationDay] = useState('sun');
+  const [rotationDay, setRotationDay] = useState('daily');
   const [rotationTime, setRotationTime] = useState('03:00');
+  const [automationMode, setAutomationMode] = useState('in_place_top150');
   const [isSavingCloud, setIsSavingCloud] = useState(false);
   const [statusBanner, setStatusBanner] = useState(null);
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
@@ -34,19 +35,27 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
     const cloud = await getLocalItem('cloud_automation_enabled');
     const savedDay = await getLocalItem('rotation_day');
     const savedTime = await getLocalItem('rotation_time');
+    const savedMode = await getLocalItem('automation_mode');
 
     setGeminiKey(key || '');
     setCloudSync(!!cloud);
     if (savedDay) setRotationDay(savedDay);
     if (savedTime) setRotationTime(savedTime);
+    if (savedMode) setAutomationMode(savedMode);
   };
 
   const formatScheduleLabel = (day, timeStr) => {
     const dayObj = ROTATION_DAYS.find((d) => d.value === day);
-    return `${dayObj ? dayObj.label : 'Sunday'} at ${timeStr || '03:00'}`;
+    return `${dayObj ? dayObj.label : 'Every day'} at ${timeStr || '03:00'}`;
   };
 
-  const persistAutomationSettings = async (nextEnabled, nextDay, nextTime, feedbackMode = 'toggle') => {
+  const persistAutomationSettings = async (
+    nextEnabled,
+    nextDay,
+    nextTime,
+    nextMode = automationMode,
+    feedbackMode = 'toggle'
+  ) => {
     if (isSavingCloud) return;
     setStatusBanner(null);
 
@@ -63,12 +72,14 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
     setCloudSync(nextEnabled);
     setRotationDay(nextDay);
     setRotationTime(nextTime);
+    setAutomationMode(nextMode);
     setIsSavingCloud(true);
 
     try {
       await setLocalItem('cloud_automation_enabled', nextEnabled);
       await setLocalItem('rotation_day', nextDay);
       await setLocalItem('rotation_time', nextTime);
+      await setLocalItem('automation_mode', nextMode);
       await api.saveProfile({
         user_id: 'default',
         enable_cloud_automation: nextEnabled,
@@ -77,12 +88,15 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
         target_playlist_id: nextEnabled ? (activePlaylist?.playlist_id || null) : null,
         rotation_day: nextDay,
         rotation_time: nextTime,
+        automation_mode: nextMode,
       });
       if (onAuthChanged) onAuthChanged();
       if (feedbackMode === 'schedule') {
         setStatusBanner({
           type: 'success',
-          text: `Auto-refresh schedule updated to ${formatScheduleLabel(nextDay, nextTime)}.`,
+          text: `Auto-refresh updated: ${
+            nextMode === 'in_place_top150' ? 'Rotate next 150 to top' : 'Create 150-track offline playlist'
+          } (${formatScheduleLabel(nextDay, nextTime)}).`,
         });
       } else {
         setStatusBanner({
@@ -105,16 +119,18 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
   };
 
   const handleToggleCloudSync = (nextEnabled) => {
-    persistAutomationSettings(nextEnabled, rotationDay, rotationTime, 'toggle');
+    persistAutomationSettings(nextEnabled, rotationDay, rotationTime, automationMode, 'toggle');
   };
 
-  const handleScheduleChange = async (nextDay, nextTime) => {
+  const handleScheduleChange = async (nextDay, nextTime, nextMode = automationMode) => {
     setRotationDay(nextDay);
     setRotationTime(nextTime);
+    setAutomationMode(nextMode);
     await setLocalItem('rotation_day', nextDay);
     await setLocalItem('rotation_time', nextTime);
+    await setLocalItem('automation_mode', nextMode);
     if (cloudSync) {
-      persistAutomationSettings(true, nextDay, nextTime, 'schedule');
+      persistAutomationSettings(true, nextDay, nextTime, nextMode, 'schedule');
     }
   };
 
@@ -200,7 +216,7 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
             <p class="text-ivory-500 text-xs leading-relaxed font-sans">
               {isConnected
                 ? 'Signed in via Google Device Code. Your session token is stored only in this browser.'
-                : 'Connect via Google Device Code in Step 1 above to enable shuffling and car playlists.'}
+                : 'Connect via Google Device Code in Step 1 above to enable shuffling and offline playlists.'}
             </p>
           </div>
 
@@ -243,6 +259,18 @@ export function SettingsPanel({ isConnected, activePlaylist, onAuthChanged, onOp
             <p class="text-ivory-500 text-xs leading-relaxed font-sans">
               Optional for self-hosted servers. Encrypts your session so offline playlists auto-refresh on your chosen schedule.
             </p>
+
+            {/* Automation Action Selector */}
+            <select
+              aria-label="Scheduled automation action"
+              value={automationMode}
+              disabled={isSavingCloud}
+              onChange={(e) => handleScheduleChange(rotationDay, rotationTime, e.target.value)}
+              class="w-full px-2.5 py-1.5 min-h-[38px] sm:min-h-[34px] text-xs rounded-lg bg-obsidian-950 border border-obsidian-700 text-ivory-200 focus:outline-none focus:border-amber-500"
+            >
+              <option value="in_place_top150">Rotate next 150 to top (in-place)</option>
+              <option value="offline_playlist">Create 150-track offline playlist</option>
+            </select>
 
             {/* User-defined refresh day & time */}
             <div class="flex items-center gap-2 pt-0.5">

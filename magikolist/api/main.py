@@ -97,20 +97,67 @@ async def lifespan(app: FastAPI):
                     playlist_repo.save_playlist(playlist_detail)
                     track_repo.save_tracks(playlist_detail.playlist_id, playlist_detail.tracks)
 
-                    partitioner = CarPartitionerService(track_repo)
-                    rotation = partitioner.refresh_rolling_rotation(
-                        master_playlist_id=playlist_detail.playlist_id,
-                        rotation_size=profile.preferred_block_size or 150,
-                        oauth_token=oauth_token,
-                        playlist_name=playlist_detail.title,
-                        persist_history=True,
-                    )
-                    logger.info(
-                        "Scheduled offline rotation completed",
-                        target_playlist_id=target_id,
-                        created_playlist_id=rotation.playlist_id,
-                        track_count=rotation.total_tracks,
-                    )
+                    batch_size = min(150, profile.preferred_block_size or 150)
+                    if profile.automation_mode == "in_place_top150":
+                        from magikolist.repositories.sqlite import SQLiteBackupRepository
+                        from magikolist.services.shuffler import ShuffleService, FisherYatesShuffleStrategy
+
+                        # Load already-rotated video IDs for this playlist so every day pulls the next 150 fresh tracks
+                        with db_manager.get_connection() as conn:
+                            rows = conn.execute(
+                                "SELECT video_id FROM car_rotation_history WHERE playlist_id = ?",
+                                (playlist_detail.playlist_id,),
+                            ).fetchall()
+                            seen_ids = [r["video_id"] for r in rows]
+
+                            if len(seen_ids) >= len(playlist_detail.tracks) and playlist_detail.tracks:
+                                conn.execute(
+                                    "DELETE FROM car_rotation_history WHERE playlist_id = ?",
+                                    (playlist_detail.playlist_id,),
+                                )
+                                seen_ids = []
+
+                        shuffle_service = ShuffleService(
+                            SQLiteBackupRepository(),
+                            track_repo,
+                            FisherYatesShuffleStrategy(),
+                        )
+                        moved_tracks, _ = shuffle_service.execute_shuffle(
+                            playlist_id=playlist_detail.playlist_id,
+                            playlist_title=playlist_detail.title,
+                            tracks=playlist_detail.tracks,
+                            mode="in_place",
+                            oauth_token=oauth_token,
+                            persist_to_server=True,
+                            max_moves=batch_size,
+                            seen_video_ids=seen_ids,
+                        )
+                        track_repo.mark_tracks_in_rotation(
+                            playlist_detail.playlist_id,
+                            [t.video_id for t in moved_tracks],
+                        )
+                        logger.info(
+                            "Scheduled daily Top-150 in-place rotation completed",
+                            target_playlist_id=target_id,
+                            moved_count=len(moved_tracks),
+                            cycle_seen_total=len(seen_ids) + len(moved_tracks),
+                            playlist_total=len(playlist_detail.tracks),
+                        )
+                    else:
+                        partitioner = CarPartitionerService(track_repo)
+                        rotation = partitioner.refresh_rolling_rotation(
+                            master_playlist_id=playlist_detail.playlist_id,
+                            rotation_size=batch_size,
+                            oauth_token=oauth_token,
+                            playlist_name=playlist_detail.title,
+                            persist_history=True,
+                        )
+                        logger.info(
+                            "Scheduled offline rotation playlist completed",
+                            target_playlist_id=target_id,
+                            created_playlist_id=rotation.playlist_id,
+                            track_count=rotation.total_tracks,
+                        )
                 except Exception as exc:
                     logger.error("Scheduled offline rotation failed", error=str(exc))
 
